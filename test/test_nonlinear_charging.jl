@@ -1,0 +1,40 @@
+# Unit tests for src/nonlinear_charging.jl.
+# Run from the repo root: julia --project=. test/test_nonlinear_charging.jl
+
+using Test
+
+include(joinpath(@__DIR__, "..", "src", "nonlinear_charging.jl"))
+
+# Concave piecewise-linear charging function: slopes 5.2, 3.4, 1.5 on
+# time intervals of length 2, 5, 3 (breakpoints at t = 0, 2, 7, 10).
+const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
+
+@testset "nonlinear charging" begin
+    @testset "evaluation" begin
+        @test f(0) == 0
+        @test f(2) == 10.4
+        @test f(7) == 27.4
+        @test f(10) == 31.9
+    end
+
+    @testset "inverse" begin
+        finv = invert(f)
+        @test finv(0) == 0
+        @test finv(f.inv_max_val) == f.x_breakpoints[end]
+    end
+
+    @testset "compute_charging_duration" begin
+        finv = invert(f)
+        @test compute_charging_duration(f, 5, 25) ≈ finv(25) - finv(5)
+        @test compute_charging_duration(f, 5, 6) ≈ finv(6) - finv(5)
+        @test compute_charging_duration(f, 0, 31.9) ≈ finv(31.9) - finv(0)
+        @test compute_charging_duration(f, 10, 8) ≈ 0    # no charging needed
+    end
+
+    @testset "compute_end_charge(g, charging_duration, initial_charge)" begin
+        finv = invert(f)
+        @test compute_end_charge(f, 0, 3) ≈ 3
+        @test compute_end_charge(f, 5, 3) ≈ f(finv(3) + 5)
+        @test compute_end_charge(f, -5, 3) ≈ f(finv(3) - 5)
+    end
+end
