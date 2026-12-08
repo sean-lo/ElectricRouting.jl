@@ -33,7 +33,6 @@ p = PPathLabel(
     SUBPATH_VKEY_TYPE[],            # subpath_label_vkeys
     Int[],                          # charging_amounts_max
     Int[],                          # charging_amounts
-    zeros(Int, data.n_customers),   # served
     [first(data.N_depots), current_node],
     falses(data.n_nodes),           # ng_fset
     falses(0),                      # cut_flabels
@@ -50,7 +49,6 @@ s = SubpathLabel(
     150,                            # Q
     y0 + 8,                         # charge_taken
     0,                              # load
-    zeros(Int, data.n_customers),   # served
     [current_node, next_node],      # nodes
     falses(data.n_nodes),           # ng_fset
     falses(data.n_nodes),           # ng_bset

@@ -7,7 +7,6 @@ Base.@kwdef mutable struct SubpathLabel <: Label
     Q::Int
     charge_taken::Int
     load::Int
-    served::Vector{Int}
     nodes::Vector{Int}
     ng_fset::BitVector
     ng_bset::BitVector
@@ -26,7 +25,6 @@ Base.copy(s::SubpathLabel) = SubpathLabel(
     s.Q,
     s.charge_taken,
     s.load,
-    copy(s.served),
     copy(s.nodes),
     copy(s.ng_fset),
     copy(s.ng_bset),
@@ -43,7 +41,6 @@ function Base.show(io::IO, s::SubpathLabel)
         time:       %d, %d, %d
         charge:     %d
         load:       %d
-        served:     %s
         ng-route:   %s, %s, %s
         cuts:       %s, %s, %s
     )""",
@@ -51,7 +48,6 @@ function Base.show(io::IO, s::SubpathLabel)
         s.nodes, 
         s.time_taken, s.time_end_earliest, s.time_start_latest, 
         s.charge_taken, s.load, 
-        [(i, s.served[i]) for i in 1:length(s.served) if s.served[i] > 0], 
         findall(x -> x == 1, s.ng_fset), 
         findall(x -> x == 1, s.ng_bset),
         findall(x -> x == 1, s.ng_residue),
@@ -93,7 +89,6 @@ Base.@kwdef mutable struct PPathLabel <: Label
     subpath_label_vkeys::Vector{SUBPATH_VKEY_TYPE}
     charging_amounts_max::Vector{Int}
     charging_amounts::Vector{Int}
-    served::Vector{Int}
     nodes::Vector{Int}
     ng_fset::BitVector
     cut_flabels::BitVector
@@ -107,7 +102,6 @@ Base.copy(p::PPathLabel) = PPathLabel(
     copy(p.subpath_label_vkeys),
     copy(p.charging_amounts_max),
     copy(p.charging_amounts),
-    copy(p.served),
     copy(p.nodes),
     copy(p.ng_fset),
     copy(p.cut_flabels),
@@ -121,7 +115,6 @@ function Base.show(io::IO, p::PPathLabel)
         charge:             %d
         load:               %d
         subpath_labels:     %s
-        served:             %s
         ng-route:           %s
         cuts:               %s
     )""",
@@ -131,7 +124,6 @@ function Base.show(io::IO, p::PPathLabel)
         p.charge_end_max,
         p.load,
         p.subpath_label_vkeys,
-        [(i, p.served[i]) for i in 1:length(p.served) if p.served[i] > 0],
         findall(x -> x == 1, p.ng_fset),
         findall(x -> x == 1, p.cut_flabels)
     )
@@ -184,7 +176,6 @@ function create_new_subpath_label(
         Q = 0,
         charge_taken = 0,
         load = 0,
-        served = zeros(Int, data.n_customers),
         nodes = [starting_node,],
         ng_fset = ng_fset,
         ng_bset = ng_bset,
@@ -330,9 +321,6 @@ function compute_new_subpath(
     push!(new_subpath.nodes, next_node)
 
     # Customer service
-    if next_node in data.N_customers
-        new_subpath.served[next_node] += 1
-    end
     update_subpath_ngroute!(new_subpath, next_node, ng_neighborhoods)
 
     # Cuts
@@ -656,7 +644,6 @@ function create_new_path_label(
         subpath_label_vkeys = SUBPATH_VKEY_TYPE[],
         charging_amounts_max = Int[],
         charging_amounts = Int[],
-        served = zeros(Int, data.n_customers),
         nodes = Int[starting_node,],
         ng_fset = ng_fset,
         cut_flabels = falses(n_cuts),
@@ -874,7 +861,6 @@ function compute_new_path(
     new_path.nodes = vcat(new_path.nodes, s.nodes[2:end])
 
     # Customer service
-    new_path.served .+= s.served
     new_path.ng_fset = new_path_ng_fset
 
     # Cuts
@@ -1270,6 +1256,12 @@ function convert_path_label_to_path(
         current_charge = current_charge - subpath_label.charge_taken
         @assert current_time <= data.T
         @assert current_charge >= 0
+        served = zeros(Int, graph.n_customers)
+        for j in subpath_label.nodes
+            if j in graph.N_customers
+                served[j] += 1
+            end
+        end
         s = Subpath(
             n_customers = graph.n_customers,
             starting_node = subpath_label.nodes[1],
@@ -1280,7 +1272,7 @@ function convert_path_label_to_path(
             current_time = current_time,
             current_charge = current_charge,
             load = (use_load ? subpath_label.load : 0),
-            served = subpath_label.served,
+            served = served,
         )
         push!(p.subpaths, s)
         if length(charging_amounts) == 0 

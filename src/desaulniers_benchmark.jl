@@ -8,7 +8,6 @@ Base.@kwdef mutable struct BPathLabel <: Label
     time_maxcharge::Int
     time_maxrecharge::Int
     load::Int
-    served::BitVector
     ng_fset::BitVector
     cut_flabels::BitVector
 end
@@ -23,7 +22,6 @@ Base.copy(p::BPathLabel) = BPathLabel(
     p.time_maxcharge,
     p.time_maxrecharge,
     p.load,
-    copy(p.served),
     copy(p.ng_fset),
     copy(p.cut_flabels),
 )
@@ -70,7 +68,6 @@ function create_new_bpath_label(
         time_maxcharge = 0,
         time_maxrecharge = 0,
         load = 0,
-        served = falses(data.n_customers),
         ng_fset = ng_fset,
         cut_flabels = falses(n_cuts),
     )
