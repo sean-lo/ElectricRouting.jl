@@ -442,17 +442,12 @@ end
 function path_formulation_column_generation_find_nondominated_paths(
     data::EVRPData,
     graph::EVRPGraph,
+    settings::ProblemSettings,
     CG_params::Dict{String, Any},
     CGLP_results::Dict{String, Any},
     printlist::Vector{String},
     ;
     method::String = "ours",
-    use_load::Bool = false,
-    use_time_windows::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
     prune_graph_outdegree_sequence::Vector{Int} = Int[],
     pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
@@ -487,14 +482,10 @@ function path_formulation_column_generation_find_nondominated_paths(
 
         if method == "ours"
             (timed_out, generated_paths, generated_paths_count, subpath_labels_time, path_labels_time) = subproblem_iteration_ours(
-                data, pruned_graph, 
+                data, pruned_graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                use_load = use_load,
-                use_time_windows = use_time_windows,
-                use_nonlinear_charging = use_nonlinear_charging,
-                charging_function = charging_function,
                 pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
@@ -502,14 +493,10 @@ function path_formulation_column_generation_find_nondominated_paths(
         elseif method == "benchmark"
             subpath_labels_time = 0.0
             (timed_out, generated_paths, generated_paths_count, path_labels_time) = subproblem_iteration_benchmark(
-                data, pruned_graph, 
+                data, pruned_graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                use_load = use_load,
-                use_time_windows = use_time_windows,
-                use_nonlinear_charging = use_nonlinear_charging,
-                charging_function = charging_function,
                 pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
@@ -545,14 +532,10 @@ function path_formulation_column_generation_find_nondominated_paths(
     if !found_paths_with_pruned_graph
         if method == "ours"
             (timed_out, generated_paths, generated_paths_count, subpath_labels_time, path_labels_time) = subproblem_iteration_ours(
-                data, graph, 
+                data, graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                use_load = use_load,
-                use_time_windows = use_time_windows,
-                use_nonlinear_charging = use_nonlinear_charging,
-                charging_function = charging_function,
                 pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
@@ -560,14 +543,10 @@ function path_formulation_column_generation_find_nondominated_paths(
         elseif method == "benchmark"
             subpath_labels_time = 0.0
             (timed_out, generated_paths, generated_paths_count, path_labels_time) = subproblem_iteration_benchmark(
-                data, graph, 
+                data, graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                use_load = use_load,
-                use_time_windows = use_time_windows,
-                use_nonlinear_charging = use_nonlinear_charging,
-                charging_function = charging_function,
                 pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
@@ -617,6 +596,7 @@ function path_formulation_column_generation!(
     },
     data::EVRPData,
     graph::EVRPGraph,
+    settings::ProblemSettings,
     artificial_paths::Dict{
         Tuple{NTuple{3, Int}, NTuple{3, Int}},
         Vector{Path},
@@ -639,12 +619,6 @@ function path_formulation_column_generation!(
     printlist::Vector{String},
     ;
     method::String = "ours",
-    use_load::Bool = false,
-    use_time_windows::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
     use_pruned_graph::Bool = false,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
     pricing_exploration_method::String = "bestfirst",
@@ -700,15 +674,12 @@ function path_formulation_column_generation!(
         (timed_out, generated_paths, generated_paths_count) = path_formulation_column_generation_find_nondominated_paths(
             data,
             graph,
+            settings,
             CG_params,
             CGLP_results,
             printlist,
             ;
             method = method,
-            use_load = use_load,
-            use_time_windows = use_time_windows,
-            use_nonlinear_charging = use_nonlinear_charging,
-            charging_function = charging_function,
             prune_graph_outdegree_sequence = (
                 use_pruned_graph 
                 ? prune_graph_outdegree_sequence
@@ -1302,6 +1273,12 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     max_iters::Float64 = Inf,
 )
     start_time = time()
+    settings = ProblemSettings(
+        use_load = use_load,
+        use_time_windows = use_time_windows,
+        use_nonlinear_charging = use_nonlinear_charging,
+        charging_function = charging_function,
+    )
 
 
     printlist = String[]
@@ -1440,16 +1417,12 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         # Run column generation
         (timed_out, CGLP_results, CG_params) = path_formulation_column_generation!(
             model, z, SR3_constraints,
-            data, graph,
+            data, graph, settings,
             artificial_paths,
             some_paths, path_costs, path_service,
             printlist,
             ;
             method = method,
-            use_load = use_load,
-            use_time_windows = use_time_windows,
-            use_nonlinear_charging = use_nonlinear_charging,
-            charging_function = charging_function,
             use_pruned_graph = use_pruned_graph,
             prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
             pricing_exploration_method = pricing_exploration_method,

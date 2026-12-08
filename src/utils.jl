@@ -211,6 +211,22 @@ struct EVRPGraph
     min_q::Vector{Int}
 end
 
+"""
+    ProblemSettings(; use_load = false, use_time_windows = false,
+        use_nonlinear_charging = false, charging_function)
+
+Constraints and charging model of the routing problem being solved. Passed
+unchanged through column generation, pricing and conversion of labels to
+paths. Parametric in the charging function's type so that this file does not
+depend on nonlinear_charging.jl.
+"""
+Base.@kwdef struct ProblemSettings{F}
+    use_load::Bool = false
+    use_time_windows::Bool = false
+    use_nonlinear_charging::Bool = false
+    charging_function::F
+end
+
 function add_message!(
     printlist::Vector{String}, 
     message::String, 

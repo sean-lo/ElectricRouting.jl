@@ -61,13 +61,13 @@ s = SubpathLabel(
 @testset "compute_new_path, nonlinear charging" begin
     (feasible, new_p) = compute_new_path(
         p, data, graph, current_node, next_node, s,
-        false,      # use_load
-        true,       # use_time_windows
-        true,       # use_nonlinear_charging
+        ProblemSettings(
+            use_time_windows = true,
+            use_nonlinear_charging = true,
+            charging_function = g,
+        ),
         "NoCuts",
         Float64[],
-        ;
-        charging_function = g,
     )
     @test feasible
     # Charge after charging for τ = 10 from y0, computed from first principles

@@ -26,6 +26,9 @@ export PiecewiseLinearIncreasingConcaveFunction,
     PiecewiseLinearIncreasingConvexFunction,
     invert, compute_charging_duration, compute_end_charge
 
+# Problem settings
+export ProblemSettings
+
 # Instances and graphs
 export generate_instance, generate_graph_from_data, prune_graph,
     compute_ngroute_neighborhoods, write_instance_evrptw_format, plot_instance

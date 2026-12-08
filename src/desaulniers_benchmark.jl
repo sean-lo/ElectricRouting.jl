@@ -119,14 +119,12 @@ function compute_new_bpath(
     modified_costs::Matrix{Float64},
     current_node::Int,
     next_node::Int,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
     λmemory::BitMatrix,
-    ;
 )
     @debug "Computing new path from nodes: $(current_path.nodes) to next_node: $next_node"
 
@@ -139,7 +137,7 @@ function compute_new_bpath(
     
 
     # load feasibility
-    if use_load
+    if settings.use_load
         @debug "  Current load: $(current_path.load), next customer load: $(data.d[next_node]), Capacity: $(data.C)"
         if current_path.load + data.d[next_node] > data.C
             @debug "  Infeasible extension (load): $(current_path.load), $(data.d[next_node]), $(data.C)"
@@ -261,7 +259,7 @@ function compute_new_bpath(
     new_path.cost += modified_costs[current_node,next_node]
 
     # Load
-    if use_load
+    if settings.use_load
         new_path.load += data.d[next_node]
         @debug "  new_path.load: $(new_path.load)"
     end
@@ -285,8 +283,7 @@ end
 function bpath_dominates(
     p1::BPathLabel,
     p2::BPathLabel,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -319,7 +316,7 @@ function bpath_dominates(
     end
 
     # Load
-    if use_load
+    if settings.use_load
         if p1.load > p2.load
             return false
         end
@@ -337,8 +334,7 @@ function add_bpath_to_collection!(
     },
     p1::BPathLabel,
     vkey1::BPATH_VKEY_TYPE,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -350,8 +346,7 @@ function add_bpath_to_collection!(
             # p2 may dominate p1
             if bpath_dominates(
                 p2, p1,
-                use_load,
-                use_time_windows,
+                settings,
                 cuts,
                 λvals,
             )
@@ -366,8 +361,7 @@ function add_bpath_to_collection!(
         # p1 may dominate p2
         if bpath_dominates(
             p1, p2,
-            use_load,
-            use_time_windows,
+            settings,
             cuts,
             λvals,
         )
@@ -388,8 +382,7 @@ function generate_path_labels_from_node(
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
     starting_node::Int,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -450,8 +443,7 @@ function generate_path_labels_from_node(
                 modified_costs,
                 current_node,
                 next_node,
-                use_load,
-                use_time_windows,
+                settings,
                 ng_neighborhoods, 
                 cuts,
                 λvals,
@@ -465,8 +457,7 @@ function generate_path_labels_from_node(
                 path_labels[next_node],
                 new_path,
                 new_vkey,
-                use_load,
-                use_time_windows,
+                settings,
                 cuts,
                 λvals,
             )
@@ -484,8 +475,7 @@ function generate_path_labels_all(
     data::EVRPData,
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -516,8 +506,7 @@ function generate_path_labels_all(
             graph,
             modified_costs,
             starting_node,
-            use_load,
-            use_time_windows,
+            settings,
             ng_neighborhoods,
             cuts,
             λvals,
@@ -580,16 +569,13 @@ function convert_path_label_to_path(
     path_label::BPathLabel,
     data::EVRPData,
     graph::EVRPGraph,
-    ;
-    use_load::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
+    settings::ProblemSettings,
 )
     """
     Converts a BPathLabel into a Path.
     Checks that the path is feasible.
     """
-    if use_nonlinear_charging
+    if settings.use_nonlinear_charging
         error("Nonlinear charging not yet supported in benchmark method.")
     end
     p = Path(
@@ -614,7 +600,7 @@ function convert_path_label_to_path(
         current_subpath.starting_charge += (e + s) 
         current_subpath.current_time += (data.t[i,j] + e + s)
         current_subpath.current_charge += (- data.q[i,j] + e + s)
-        if use_load
+        if settings.use_load
             current_subpath.load += data.d[j]
         end
         if j in data.N_charging
@@ -672,11 +658,8 @@ end
 function get_paths_from_negative_path_labels(
     data::EVRPData,
     graph::EVRPGraph,
+    settings::ProblemSettings,
     path_labels::Vector{Tuple{Float64, BPathLabel}},
-    ;
-    use_load::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     generated_paths = Dict{
         Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
@@ -685,11 +668,7 @@ function get_paths_from_negative_path_labels(
     for (c, path_label) in path_labels
         p = convert_path_label_to_path(
             path_label, 
-            data, graph,
-            ; 
-            use_load = use_load,
-            use_nonlinear_charging = use_nonlinear_charging,
-            charging_function = charging_function
+            data, graph, settings,
         )
         add_path_to_generated_paths!(generated_paths, c, p)
     end
@@ -699,21 +678,16 @@ end
 function subproblem_iteration_benchmark(
     data::EVRPData,
     graph::EVRPGraph,
+    settings::ProblemSettings,
     modified_costs::Matrix{Float64},
     λ::Dict{<:Any, Float64},
     ;
-    use_load::Bool = false,
-    use_time_windows::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
     pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
 
-    if use_nonlinear_charging
+    if settings.use_nonlinear_charging
         error("Nonlinear charging not yet supported in benchmark method.")
     end
 
@@ -744,8 +718,7 @@ function subproblem_iteration_benchmark(
         data, 
         graph,
         modified_costs,
-        use_load,
-        use_time_windows,
+        settings,
         ng_neighborhoods,
         cuts,
         λvals,
@@ -776,11 +749,8 @@ function subproblem_iteration_benchmark(
     negative_path_labels_count = length(negative_path_labels)
     
     generated_paths = get_paths_from_negative_path_labels(
-        data, graph, 
+        data, graph, settings,
         negative_path_labels,
-        ;
-        use_load = use_load,
-        charging_function = charging_function,
     )
 
     return (

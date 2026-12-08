@@ -241,14 +241,12 @@ function compute_new_subpath(
     modified_costs::Matrix{Float64},
     current_node::Int,
     next_node::Int,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
     λmemory::BitMatrix,
-    ;
 )
     # customer service
     if current_subpath.ng_fset[next_node]
@@ -259,7 +257,7 @@ function compute_new_subpath(
     new_subpath = copy(current_subpath)
 
     # Time windows feasibility
-    if use_time_windows
+    if settings.use_time_windows
         ## time_end_earliest
         new_subpath.time_end_earliest = max(
             new_subpath.time_end_earliest + data.t[current_node, next_node], 
@@ -307,7 +305,7 @@ function compute_new_subpath(
     end
 
     # load feasibility
-    if use_load
+    if settings.use_load
         new_subpath.load += data.d[next_node]
         if new_subpath.load > data.C
             return (false, current_subpath)
@@ -336,8 +334,7 @@ end
 function subpath_dominates(
     s1::SubpathLabel, 
     s2::SubpathLabel,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -364,7 +361,7 @@ function subpath_dominates(
         end
     end
     # Time resources comparison
-    if use_time_windows
+    if settings.use_time_windows
         if s1.time_end_earliest > s2.time_end_earliest
             return false
         end
@@ -384,7 +381,7 @@ function subpath_dominates(
         return false
     end
     # Load 
-    if use_load
+    if settings.use_load
         if s1.load > s2.load
             return false
         end
@@ -406,8 +403,7 @@ function add_subpath_to_collection!(
     },
     s1::SubpathLabel,
     vkey1::SUBPATH_VKEY_TYPE,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -418,8 +414,7 @@ function add_subpath_to_collection!(
             # s1 cannot dominate s2
             if subpath_dominates(
                 s2, s1,
-                use_load, 
-                use_time_windows, 
+                settings,
                 cuts, 
                 λvals,
             )
@@ -433,8 +428,7 @@ function add_subpath_to_collection!(
         # s1 may dominate s2
         if subpath_dominates(
             s1, s2,
-            use_load, 
-            use_time_windows, 
+            settings,
             cuts, 
             λvals,
         )
@@ -456,8 +450,7 @@ function generate_subpath_labels_from_node(
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
     starting_node::Int,
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -521,8 +514,7 @@ function generate_subpath_labels_from_node(
                 modified_costs,
                 current_node,
                 next_node,
-                use_load,
-                use_time_windows,
+                settings,
                 ng_neighborhoods,
                 cuts,
                 λvals,
@@ -536,8 +528,7 @@ function generate_subpath_labels_from_node(
                 subpath_labels[next_node],
                 new_subpath,
                 new_vkey,
-                use_load,
-                use_time_windows,
+                settings,
                 cuts,
                 λvals,
             )
@@ -573,8 +564,7 @@ function generate_subpath_labels_all(
     data::EVRPData,
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
-    use_load::Bool,
-    use_time_windows::Bool,
+    settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -605,8 +595,7 @@ function generate_subpath_labels_all(
             graph,
             modified_costs,
             starting_node,
-            use_load,
-            use_time_windows,
+            settings,
             ng_neighborhoods,
             cuts,
             λvals,
@@ -698,22 +687,18 @@ function compute_new_path(
     current_node::Int,
     next_node::Int,
     s::SubpathLabel,
-    use_load::Bool,
-    use_time_windows::Bool,
-    use_nonlinear_charging::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64}
-    ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     # @debug "Computing new path with: path = $current_path, subpath = $s"
 
     # Time windows feasibility
-    if use_time_windows
-        if use_nonlinear_charging
+    if settings.use_time_windows
+        if settings.use_nonlinear_charging
             # time_end_earliest
             charging_duration_min = compute_charging_duration(
-                charging_function,
+                settings.charging_function,
                 current_path.charge_end_max, # BendMax{p}
                 s.charge_taken, # B(s)
             )
@@ -740,13 +725,13 @@ function compute_new_path(
             return (false, current_path)
         end
 
-        if use_nonlinear_charging
+        if settings.use_nonlinear_charging
             # charge_end_max 
             charge_end_max_before_subpath = min(
                 data.B,
                 max(
                     compute_end_charge(
-                        charging_function,
+                        settings.charging_function,
                         # charging duration
                         max(
                             0,
@@ -773,10 +758,10 @@ function compute_new_path(
         new_charge_end_max = charge_end_max_before_subpath - s.charge_taken
         # @debug "  new_charge_end_max = $new_charge_end_max"
     else
-        if use_nonlinear_charging
+        if settings.use_nonlinear_charging
             # time_end_earliest
             charging_duration_min = compute_charging_duration(
-                charging_function,
+                settings.charging_function,
                 current_path.charge_end_max,
                 s.charge_taken,
             )
@@ -813,7 +798,7 @@ function compute_new_path(
     end
 
     # load feasibility
-    if use_load
+    if settings.use_load
         new_load = current_path.load + s.load
         # @debug "  current_path.load  = $(current_path.load), s.load = $(s.load), new_load = $new_load"
         if new_load > data.C
@@ -839,7 +824,7 @@ function compute_new_path(
 
     new_path.time_end_earliest = new_time_end_earliest
     new_path.charge_end_max = new_charge_end_max
-    if use_load
+    if settings.use_load
         new_path.load = new_load
     end
 
@@ -875,13 +860,9 @@ end
 function ppath_dominates(
     p1::PPathLabel, 
     p2::PPathLabel,
-    use_load::Bool,
-    use_time_windows::Bool,
-    use_nonlinear_charging::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
-    ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     # Reduced cost comparison (depends on cuts)
     if cuts == "NoCuts"
@@ -897,11 +878,11 @@ function ppath_dominates(
     
     # Time resources comparison (time and charge)
 
-    if use_nonlinear_charging
+    if settings.use_nonlinear_charging
         if (
             p1.time_end_earliest 
             + compute_charging_duration(
-                charging_function,
+                settings.charging_function,
                 p1.charge_end_max,
                 p2.charge_end_max,
             )
@@ -918,7 +899,7 @@ function ppath_dominates(
     end
     
     # Load 
-    if use_load
+    if settings.use_load
         if p1.load > p2.load
             return false
         end
@@ -936,13 +917,9 @@ function add_ppath_to_collection!(
     },
     p1::PPathLabel,
     vkey1::PPATH_VKEY_TYPE,
-    use_load::Bool,
-    use_time_windows::Bool,
-    use_nonlinear_charging::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
-    ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     added = true
     switched = false
@@ -951,13 +928,9 @@ function add_ppath_to_collection!(
             # p1 cannot dominate p2
             if ppath_dominates(
                 p2, p1,
-                use_load,
-                use_time_windows,
-                use_nonlinear_charging,
+                settings,
                 cuts,
                 λvals,
-                ;
-                charging_function = charging_function,
             )
                 added = false
                 break
@@ -969,13 +942,9 @@ function add_ppath_to_collection!(
         # p1 may dominate p2
         if ppath_dominates(
             p1, p2,
-            use_load, 
-            use_time_windows, 
-            use_nonlinear_charging,
+            settings,
             cuts, 
             λvals,
-            ;
-            charging_function = charging_function,
         )
             pop!(collection, vkey2)
         end
@@ -1005,13 +974,10 @@ function generate_path_labels_from_node(
         }
     },
     starting_node::Int,
-    use_load::Bool,
-    use_time_windows::Bool,
-    use_nonlinear_charging::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
     ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
     pricing_exploration_method::String = "bestfirst",
     time_limit::Float64 = Inf,
 )
@@ -1068,13 +1034,9 @@ function generate_path_labels_from_node(
                     current_node,
                     next_node,
                     s,
-                    use_load,
-                    use_time_windows,
-                    use_nonlinear_charging,
+                    settings,
                     cuts,
                     λvals
-                    ;
-                    charging_function = charging_function,
                 )
                 !feasible && continue
                 
@@ -1084,13 +1046,9 @@ function generate_path_labels_from_node(
                     path_labels[next_node],
                     new_path,
                     new_vkey,
-                    use_load,
-                    use_time_windows,
-                    use_nonlinear_charging,
+                    settings,
                     cuts,
                     λvals,
-                    ;
-                    charging_function = charging_function, 
                 )
                 if added && next_node in data.N_charging
                     add_state_to_unexplored_states!(unexplored_states, new_vkey)
@@ -1117,13 +1075,10 @@ function generate_path_labels_all(
             },
         }
     },
-    use_load::Bool,
-    use_time_windows::Bool,
-    use_nonlinear_charging::Bool,
+    settings::ProblemSettings,
     cuts::String,
     λvals::Vector{Float64},
     ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
     pricing_exploration_method::String = "bestfirst",
     time_limit::Float64 = Inf,
 )
@@ -1148,13 +1103,10 @@ function generate_path_labels_all(
             graph,
             subpath_labels,
             starting_node,
-            use_load,
-            use_time_windows,
-            use_nonlinear_charging,
+            settings,
             cuts,
             λvals,
             ;
-            charging_function = charging_function,
             pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
         )
@@ -1195,6 +1147,7 @@ function convert_path_label_to_path(
     path_label::PPathLabel,
     data::EVRPData,
     graph::EVRPGraph,
+    settings::ProblemSettings,
     all_subpath_labels::Dict{
         Int,
         Dict{
@@ -1206,10 +1159,6 @@ function convert_path_label_to_path(
             },
         },
     },
-    ;
-    use_load::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     """
     Converts a PPathLabel into a Path.
@@ -1259,7 +1208,7 @@ function convert_path_label_to_path(
             arcs = collect(zip(subpath_label.nodes[1:end-1], subpath_label.nodes[2:end])),
             current_time = current_time,
             current_charge = current_charge,
-            load = (use_load ? subpath_label.load : 0),
+            load = (settings.use_load ? subpath_label.load : 0),
             served = served,
         )
         push!(p.subpaths, s)
@@ -1269,9 +1218,9 @@ function convert_path_label_to_path(
         charging_amount = popfirst!(charging_amounts)
         prev_time = current_time
         prev_charge = current_charge
-        if use_nonlinear_charging
+        if settings.use_nonlinear_charging
             time_diff = compute_charging_duration(
-                charging_function,
+                settings.charging_function,
                 current_charge,
                 current_charge + charging_amount,
             )
@@ -1302,6 +1251,7 @@ end
 function get_paths_from_negative_path_labels(
     data::EVRPData,
     graph::EVRPGraph,
+    settings::ProblemSettings,
     path_labels::Vector{Tuple{Float64, PPathLabel}},
     subpath_labels::Dict{
         Int,
@@ -1314,10 +1264,6 @@ function get_paths_from_negative_path_labels(
             },
         },
     },
-    ;
-    use_load::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     generated_paths = Dict{
         Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
@@ -1326,12 +1272,8 @@ function get_paths_from_negative_path_labels(
     for (c, path_label) in path_labels
         p = convert_path_label_to_path(
             path_label, 
-            data, graph,
+            data, graph, settings,
             subpath_labels,
-            ; 
-            use_load = use_load,
-            use_nonlinear_charging = use_nonlinear_charging,
-            charging_function = charging_function
         )
         add_path_to_generated_paths!(generated_paths, c, p)
     end
@@ -1341,15 +1283,10 @@ end
 function subproblem_iteration_ours(
     data::EVRPData, 
     graph::EVRPGraph,
+    settings::ProblemSettings,
     modified_costs::Matrix{Float64},
     λ::Dict{<:Any, Float64},
     ;
-    use_load::Bool = false,
-    use_time_windows::Bool = false,
-    use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
     pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
@@ -1382,8 +1319,7 @@ function subproblem_iteration_ours(
         data,
         graph,
         modified_costs,
-        use_load,
-        use_time_windows,
+        settings,
         ng_neighborhoods,
         cuts,
         λvals,
@@ -1416,13 +1352,10 @@ function subproblem_iteration_ours(
         data,
         graph,
         subpath_labels,
-        use_load,
-        use_time_windows,
-        use_nonlinear_charging,
+        settings,
         cuts,
         λvals,
         ;
-        charging_function = charging_function,
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
     )
@@ -1449,13 +1382,9 @@ function subproblem_iteration_ours(
     negative_path_labels_count = length(negative_path_labels)
 
     generated_paths = get_paths_from_negative_path_labels(
-        data, graph, 
+        data, graph, settings,
         negative_path_labels,
         subpath_labels,
-        ;
-        use_load = use_load,
-        use_nonlinear_charging = use_nonlinear_charging,
-        charging_function = charging_function,
     )
     return (
         false, # timed_out
