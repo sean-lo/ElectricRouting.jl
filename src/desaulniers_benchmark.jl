@@ -583,9 +583,7 @@ function convert_path_label_to_path(
     ;
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     """
     Converts a BPathLabel into a Path.
@@ -678,9 +676,7 @@ function get_paths_from_negative_path_labels(
     ;
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     generated_paths = Dict{
         Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
@@ -784,6 +780,7 @@ function subproblem_iteration_benchmark(
         negative_path_labels,
         ;
         use_load = use_load,
+        charging_function = charging_function,
     )
 
     return (

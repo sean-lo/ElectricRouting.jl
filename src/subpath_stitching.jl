@@ -704,9 +704,7 @@ function compute_new_path(
     cuts::String,
     λvals::Vector{Float64}
     ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     # @debug "Computing new path with: path = $current_path, subpath = $s"
 
@@ -883,9 +881,7 @@ function ppath_dominates(
     cuts::String,
     λvals::Vector{Float64},
     ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     # Reduced cost comparison (depends on cuts)
     if cuts == "NoCuts"
@@ -946,9 +942,7 @@ function add_ppath_to_collection!(
     cuts::String,
     λvals::Vector{Float64},
     ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     added = true
     switched = false
@@ -1017,9 +1011,7 @@ function generate_path_labels_from_node(
     cuts::String,
     λvals::Vector{Float64},
     ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
     exploration_method::String = "bestfirst",
     time_limit::Float64 = Inf,
 )
@@ -1131,9 +1123,7 @@ function generate_path_labels_all(
     cuts::String,
     λvals::Vector{Float64},
     ;
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
     exploration_method::String = "bestfirst",
     time_limit::Float64 = Inf,
 )
@@ -1219,9 +1209,7 @@ function convert_path_label_to_path(
     ;
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     """
     Converts a PPathLabel into a Path.
@@ -1329,9 +1317,7 @@ function get_paths_from_negative_path_labels(
     ;
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction,
 )
     generated_paths = Dict{
         Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
