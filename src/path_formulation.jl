@@ -8,7 +8,7 @@ function generate_artificial_paths(
     data::EVRPData,
 )
     artificial_paths = Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     }()
     start_depots = zeros(Int, data.n_vehicles)
@@ -74,7 +74,7 @@ end
 
 function add_empty_paths!(
     some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     data::EVRPData,
@@ -118,7 +118,7 @@ end
 
 function add_path_to_generated_paths!(
     generated_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Tuple{Float64, Path}},
     },
     c::Float64,
@@ -142,16 +142,16 @@ end
 function path_formulation_build_model(
     data::EVRPData,
     some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Path},
     },
     path_costs::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Int},
     },
     path_service::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+            StatePair, 
             Int,
         }, 
         Vector{Int}
@@ -169,7 +169,7 @@ function path_formulation_build_model(
 
     z = Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         VariableRef,
@@ -243,28 +243,28 @@ function add_paths_to_path_model!(
     model::Model,
     z::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+            StatePair, 
             Int,
         }, 
         VariableRef,
     },
     some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     path_costs::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Int},
     },
     path_service::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         Vector{Int},
     },
     generated_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Tuple{Float64, Path}},
     },
     SR3_constraints::Dict{
@@ -344,7 +344,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     printlist::Vector{String},
     z::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         VariableRef,
@@ -355,7 +355,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     },
     data::EVRPData,
     artificial_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     ;
@@ -540,7 +540,7 @@ function path_formulation_column_generation!(
     model::Model,
     z::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         VariableRef,
@@ -554,20 +554,20 @@ function path_formulation_column_generation!(
     settings::ProblemSettings,
     options::CGOptions,
     artificial_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     path_costs::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Int},
     },
     path_service::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         Vector{Int},
@@ -726,13 +726,13 @@ function path_formulation_solve_integer_model!(
     model::Model,
     z::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         VariableRef,
     },
     artificial_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     printlist::Vector{String},
@@ -829,22 +829,22 @@ function delete_paths_with_found_cycles_from_model!(
     model::Model,
     z::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+            StatePair, 
             Int,
         }, 
         VariableRef,
     },
     some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     path_costs::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Int},
     },
     path_service::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         Vector{Int},
@@ -1018,13 +1018,13 @@ function add_SR3_constraints_to_path_model!(
     model::Model, 
     z::Dict{
         Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
+            StatePair,
             Int,
         },
         VariableRef,
     },
     some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     SR3_constraints::Dict{
@@ -1399,7 +1399,7 @@ end
 function collect_path_solution_support(
     results, 
     paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Path},
     },
     data::EVRPData,

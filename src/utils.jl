@@ -14,15 +14,28 @@ using DataFrames
 
 abstract type Label end
 
+"""
+Tolerance for comparisons of time and charge. These are `Float64` in paths,
+path labels and benchmark labels because charging durations and amounts under a nonlinear charging
+function are not integers. With linear charging and integer data they stay
+integral, so the tolerance changes no result there.
+"""
+const TIME_CHARGE_TOL = 1e-6
+
+"`(node, time, charge)` at the start or end of a (partial) path or subpath."
+const State = Tuple{Int, Float64, Float64}
+"`(start state, end state)` of a path; the key of column collections in the master problem."
+const StatePair = Tuple{State, State}
+
 Base.@kwdef mutable struct Subpath
     n_customers::Int
     starting_node::Int
-    starting_time::Int
-    starting_charge::Int
+    starting_time::Float64
+    starting_charge::Float64
     current_node::Int = starting_node
     arcs::Vector{NTuple{2, Int}} = NTuple{2, Int}[]
-    current_time::Int = starting_time
-    current_charge::Int = starting_charge
+    current_time::Float64 = starting_time
+    current_charge::Float64 = starting_charge
     load::Int = 0
     served::Vector{Int} = zeros(Int, n_customers)
     artificial::Bool = false
@@ -77,12 +90,12 @@ end
 
 Base.@kwdef struct ChargingArc
     node::Int
-    time_start::Int
-    time_end::Int
-    time_diff::Int
-    charge_start::Int
-    charge_end::Int
-    charge_diff::Int
+    time_start::Float64
+    time_end::Float64
+    time_diff::Float64
+    charge_start::Float64
+    charge_end::Float64
+    charge_diff::Float64
 end
 
 Base.isequal(a1::ChargingArc, a2::ChargingArc) = (
@@ -253,7 +266,7 @@ generating subpath labels (0 for path-based labeling) and path labels.
 struct PricingResult
     timed_out::Bool
     paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        StatePair,
         Vector{Tuple{Float64, Path}},
     }
     n_negative_path_labels::Int
@@ -363,7 +376,7 @@ end
 function compute_subpath_costs(
     data::EVRPData,
     all_subpaths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Subpath},
     },
     M::Int = Int(1e10),
@@ -382,7 +395,7 @@ end
 function compute_subpath_service(
     data::EVRPData,
     all_subpaths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Subpath},
     },
 )
@@ -458,7 +471,7 @@ end
 function compute_path_costs(
     data::EVRPData,
     all_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Path},
     },
     M::Int = Int(1e10),
@@ -477,7 +490,7 @@ end
 function compute_path_service(
     data::EVRPData,
     all_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Path},
     },
 )

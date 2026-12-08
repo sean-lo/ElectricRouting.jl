@@ -211,9 +211,11 @@ function compute_charging_duration(
     if charge_upper <= charge_lower
         return zero(charge_lower)
     end
-    if charge_upper > g.inv_max_val
+    if charge_upper > g.inv_max_val + TIME_CHARGE_TOL
         error("Input $charge_upper exceeds maximum value $(g.inv_max_val) of piecewise linear function.")
     end
+    # Absorb rounding error above the maximum value
+    charge_upper = min(charge_upper, g.inv_max_val)
     val = zero(charge_lower)
     iL = 0
     for i in 1:g.N

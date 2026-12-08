@@ -1,12 +1,12 @@
 Base.@kwdef mutable struct BPathLabel <: Label
     cost::Float64
     nodes::Vector{Int}
-    excesses::Vector{Int}
-    slacks::Vector{Int}
+    excesses::Vector{Float64}
+    slacks::Vector{Float64}
     recharged::Int
-    time_mincharge::Int
-    time_maxcharge::Int
-    time_maxrecharge::Int
+    time_mincharge::Float64
+    time_maxcharge::Float64
+    time_maxrecharge::Float64
     load::Int
     ng_fset::BitVector
     cut_flabels::BitVector
@@ -41,9 +41,9 @@ get_vkey(p::BPathLabel) = (
 
 const BPATH_VKEY_TYPE = Tuple{
     Float64,
-    Int, 
-    Int, 
-    Int,
+    Float64, 
+    Float64, 
+    Float64,
     Int,
     Vector{Int},
 }
@@ -61,12 +61,12 @@ function create_new_bpath_label(
     return BPathLabel(
         cost = 0.0,
         nodes = [starting_node],
-        excesses = Int[],
-        slacks = Int[],
+        excesses = Float64[],
+        slacks = Float64[],
         recharged = 0,
-        time_mincharge = 0,
-        time_maxcharge = 0,
-        time_maxrecharge = 0,
+        time_mincharge = 0.0,
+        time_maxcharge = 0.0,
+        time_maxrecharge = 0.0,
         load = 0,
         ng_fset = ng_fset,
         cut_flabels = falses(n_cuts),
@@ -191,13 +191,13 @@ function compute_new_bpath(
     @debug "  new_path.time_maxcharge: $(new_path.time_maxcharge)"
 
     # Feasibility check
-    if new_path.time_mincharge > data.β[next_node]
+    if new_path.time_mincharge > data.β[next_node] + TIME_CHARGE_TOL
         @debug "  Infeasible due to time windows (after update):"
         @debug "    new_path.time_mincharge: $(new_path.time_mincharge)"
         @debug "    data.β[next_node]: $(data.β[next_node])"
         return (false, current_path)
     end
-    if new_path.time_mincharge > new_path.time_maxcharge
+    if new_path.time_mincharge > new_path.time_maxcharge + TIME_CHARGE_TOL
         @debug "  Infeasible due to time windows (after update):"
         @debug "    new_path.time_mincharge: $(new_path.time_mincharge)"
         @debug "    new_path.time_maxcharge: $(new_path.time_maxcharge)"
@@ -206,7 +206,7 @@ function compute_new_bpath(
 
     if current_path.recharged == 0
         new_path.time_maxrecharge = current_path.time_maxrecharge + data.q[current_node,next_node]
-        if new_path.time_maxrecharge > data.B
+        if new_path.time_maxrecharge > data.B + TIME_CHARGE_TOL
             @debug "  Infeasible due to battery limits:"
             @debug "    new_path.time_maxrecharge: $(new_path.time_maxrecharge)"
             return (false, current_path)
@@ -256,18 +256,18 @@ function bpath_dominates(
     end
 
     # Time windows
-    if p1.time_mincharge > p2.time_mincharge
+    if p1.time_mincharge > p2.time_mincharge + TIME_CHARGE_TOL
         return false
     end
     if (
         p1.time_mincharge + p1.time_maxrecharge
-        > p2.time_mincharge + p2.time_maxrecharge
+        > p2.time_mincharge + p2.time_maxrecharge + TIME_CHARGE_TOL
     )
         return false
     end
     if (
         p1.time_mincharge + p1.time_maxrecharge - p1.time_maxcharge
-        > p2.time_mincharge + p2.time_maxrecharge - p2.time_maxcharge
+        > p2.time_mincharge + p2.time_maxrecharge - p2.time_maxcharge + TIME_CHARGE_TOL
     ) 
         return false
     end
@@ -520,7 +520,7 @@ function convert_path_label_to_path(
         load = 0,
         arcs = NTuple{2, Int}[],
     )
-    states = NTuple{3, Int}[]
+    states = State[]
     current_subpath = Subpath(
         n_customers = data.n_customers,
         starting_node = path_label.nodes[1],
@@ -539,8 +539,8 @@ function convert_path_label_to_path(
             current_subpath.load += data.d[j]
         end
         if j in data.N_charging
-            @assert 0 <= current_subpath.current_charge <= data.B
-            @assert 0 <= current_subpath.current_time <= data.T
+            @assert - TIME_CHARGE_TOL <= current_subpath.current_charge <= data.B + TIME_CHARGE_TOL
+            @assert - TIME_CHARGE_TOL <= current_subpath.current_time <= data.T + TIME_CHARGE_TOL
             push!(
                 states, 
                 (current_subpath.starting_node, current_subpath.starting_time, current_subpath.starting_charge), 
@@ -597,7 +597,7 @@ function get_paths_from_negative_path_labels(
     path_labels::Vector{Tuple{Float64, BPathLabel}},
 )
     generated_paths = Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Tuple{Float64, Path}},
     }()
     for (c, path_label) in path_labels
@@ -647,7 +647,7 @@ function solve_pricing_problem(
         return PricingResult(
             true, # timed_out
             Dict{
-                Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+                StatePair, 
                 Vector{Tuple{Float64, Path}},
             }(),
             0, # n_negative_path_labels

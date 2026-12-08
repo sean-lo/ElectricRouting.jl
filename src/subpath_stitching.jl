@@ -80,12 +80,12 @@ const SUBPATH_VKEY_TYPE = Tuple{
 
 Base.@kwdef mutable struct PPathLabel <: Label
     cost::Float64
-    time_end_earliest::Int
-    charge_end_max::Int
+    time_end_earliest::Float64
+    charge_end_max::Float64
     load::Int
     subpath_label_vkeys::Vector{SUBPATH_VKEY_TYPE}
-    charging_amounts_max::Vector{Int}
-    charging_amounts::Vector{Int}
+    charging_amounts_max::Vector{Float64}
+    charging_amounts::Vector{Float64}
     nodes::Vector{Int}
     ng_fset::BitVector
     cut_flabels::BitVector
@@ -108,8 +108,8 @@ function Base.show(io::IO, p::PPathLabel)
     @printf(io, """PPathLabel(
         cost:               %e
         nodes:              %s
-        time:               %d
-        charge:             %d
+        time:               %g
+        charge:             %g
         load:               %d
         subpath_labels:     %s
         ng-route:           %s
@@ -140,8 +140,8 @@ get_vkey(p::PPathLabel) = (
 
 const PPATH_VKEY_TYPE = Tuple{
     Float64, 
-    Int, 
-    Int, 
+    Float64, 
+    Float64, 
     Int, 
     Vector{Int},
 }
@@ -544,8 +544,8 @@ function create_new_path_label(
         charge_end_max = data.B,
         load = 0,
         subpath_label_vkeys = SUBPATH_VKEY_TYPE[],
-        charging_amounts_max = Int[],
-        charging_amounts = Int[],
+        charging_amounts_max = Float64[],
+        charging_amounts = Float64[],
         nodes = Int[starting_node,],
         ng_fset = ng_fset,
         cut_flabels = falses(n_cuts),
@@ -610,7 +610,7 @@ function compute_new_path(
         )
         # @debug "  charging_duration_min = $charging_duration_min"
 
-        if current_path.time_end_earliest + charging_duration_min > s.time_start_latest
+        if current_path.time_end_earliest + charging_duration_min > s.time_start_latest + TIME_CHARGE_TOL
             # @debug "  Infeasible extension from node $current_node to node $next_node (time windows): $(current_path.time_end_earliest), $charging_duration_min, $(s.time_start_latest)"
             return (false, current_path)
         end
@@ -619,7 +619,7 @@ function compute_new_path(
             s.time_taken + current_path.time_end_earliest + charging_duration_min,
         )
         # @debug "  new_time_end_earliest = $new_time_end_earliest"
-        if new_time_end_earliest + graph.min_t[next_node] > data.T
+        if new_time_end_earliest + graph.min_t[next_node] > data.T + TIME_CHARGE_TOL
             # @debug "  Infeasible extension from node $current_node to node $next_node (time boundary): $(new_time_end_earliest), $(graph.min_t[next_node]), $(data.T)"
             return (false, current_path)
         end
@@ -655,7 +655,7 @@ function compute_new_path(
         new_time_end_earliest = s.time_taken + current_path.time_end_earliest + charging_duration_min
 
         # @debug "  new_time_end_earliest = $new_time_end_earliest"
-        if new_time_end_earliest + graph.min_t[next_node] > data.T
+        if new_time_end_earliest + graph.min_t[next_node] > data.T + TIME_CHARGE_TOL
             # @debug "  Infeasible extension from node $current_node to node $next_node (time boundary): $(new_time_end_earliest), $(graph.min_t[next_node]), $(data.T)"
             return (false, current_path)
         end
@@ -752,7 +752,7 @@ function ppath_dominates(
             p1.charge_end_max,
             p2.charge_end_max,
         )
-    ) > p2.time_end_earliest
+    ) > p2.time_end_earliest + TIME_CHARGE_TOL
         return false
     end
     
@@ -1008,7 +1008,7 @@ function convert_path_label_to_path(
     Converts a PPathLabel into a Path.
     Checks that the path is feasible.
     """
-    current_time, current_charge = (0, data.B)
+    current_time, current_charge = (0.0, Float64(data.B))
     prev_time, prev_charge = current_time, current_charge
     subpath_label_vkeys = copy(path_label.subpath_label_vkeys)
     charging_amounts = copy(path_label.charging_amounts)
@@ -1035,8 +1035,8 @@ function convert_path_label_to_path(
             current_time + subpath_label.time_taken,
         )
         current_charge = current_charge - subpath_label.charge_taken
-        @assert current_time <= data.T
-        @assert current_charge >= 0
+        @assert current_time <= data.T + TIME_CHARGE_TOL
+        @assert current_charge >= - TIME_CHARGE_TOL
         served = zeros(Int, graph.n_customers)
         for j in subpath_label.nodes
             if j in graph.N_customers
@@ -1069,8 +1069,8 @@ function convert_path_label_to_path(
         )
         current_time = current_time + time_diff
         current_charge = current_charge + charging_amount
-        @assert current_time <= data.T
-        @assert current_charge <= data.B
+        @assert current_time <= data.T + TIME_CHARGE_TOL
+        @assert current_charge <= data.B + TIME_CHARGE_TOL
         a = ChargingArc(
             node = current_node,
             time_start = prev_time,
@@ -1106,7 +1106,7 @@ function get_paths_from_negative_path_labels(
     },
 )
     generated_paths = Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+        StatePair, 
         Vector{Tuple{Float64, Path}},
     }()
     for (c, path_label) in path_labels
@@ -1153,7 +1153,7 @@ function solve_pricing_problem(
         return PricingResult(
             true, # timed_out
             Dict{
-                Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+                StatePair, 
                 Vector{Tuple{Float64, Path}},
             }(),
             0, # n_negative_path_labels
@@ -1177,7 +1177,7 @@ function solve_pricing_problem(
         return PricingResult(
             true, # timed_out
             Dict{
-                Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
+                StatePair, 
                 Vector{Tuple{Float64, Path}},
             }(),
             0, # n_negative_path_labels
