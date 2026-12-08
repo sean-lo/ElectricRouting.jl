@@ -1,0 +1,71 @@
+["016_08_big_01/benchmark"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 107254.27777777778
+
+["016_08_big_01/ours"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 107254.27777777778
+
+["016_08_big_02/benchmark"]
+CG_converged = true
+IP_final = 122952.0
+LP_final = 122952.0
+LP_first = 102051.20000000001
+
+["016_08_big_02/ours"]
+CG_converged = true
+IP_final = 122952.0
+LP_final = 122952.0
+LP_first = 102051.2
+
+["016_08_big_03/benchmark"]
+CG_converged = true
+IP_final = 123341.0
+LP_final = 123341.0
+LP_first = 109290.71428571429
+
+["016_08_big_03/ours"]
+CG_converged = true
+IP_final = 123341.0
+LP_final = 123341.0
+LP_first = 109290.71428571429
+
+["016_08_small_01/benchmark"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 110146.90000000001
+
+["016_08_small_01/ours"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 110146.9
+
+["016_08_small_02/benchmark"]
+CG_converged = true
+IP_final = 131425.0
+LP_final = 131425.0
+LP_first = 109141.63333333332
+
+["016_08_small_02/ours"]
+CG_converged = true
+IP_final = 131425.0
+LP_final = 131425.0
+LP_first = 109141.63333333333
+
+["016_08_small_03/benchmark"]
+CG_converged = true
+IP_final = 133553.0
+LP_final = 133553.0
+LP_first = 117026.19565217392
+
+["016_08_small_03/ours"]
+CG_converged = true
+IP_final = 133553.0
+LP_final = 133553.0
+LP_first = 117026.19565217389
