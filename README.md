@@ -22,22 +22,22 @@ Please cite this paper as:
 - by reading an instance from [Desaulniers et al (2016)](https://pubsonline.informs.org/doi/10.1287/opre.2016.1535) via `read_evrptw_instance()` in `src/read_evrptw_data.jl`,
 - or via `generate_instance()` in `src/utils.jl`.
 2) Create a graph `graph::EVRPGraph` from the problem instance using `generate_graph_from_data()`.
-3) Implement column generation on the set-partitioning formulation, augmented with *ng*-routes and subset-row cuts, via the function `path_formulation_column_generation_with_adaptve_ngroute_SR3_cuts()` (found in `src/path_formulation.jl`)
+3) Implement column generation on the set-partitioning formulation, augmented with *ng*-routes and subset-row cuts, via the function `path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts()` (found in `src/path_formulation.jl`)
 
 Important arguments:
 - `method::String = "ours"`: can be either `"ours"` or `"benchmark"`, where the benchmark implements the monodirectional path-based label-setting method by [Desaulniers et al (2016)](https://pubsonline.informs.org/doi/10.1287/opre.2016.1535) (nonlinear benchmark not yet supported)
-- `use_time_windows::Bool = true`: whether to include time window constraints.
-- `use_load::Bool = true`: whether to include vehicle capacity constraints.
+- `use_time_windows::Bool = false`: whether to include time window constraints.
+- `use_load::Bool = false`: whether to include vehicle capacity constraints.
 - Nonlinear charging:
     - `use_nonlinear_charging::Bool = true`: whether to use nonlinear charging schedule $g$.
     - `charging_function::PiecewiseLinearIncreasingConcaveFunction`: definition of concave charging schedule $g$ to use (only piecewise linear functions currently supported)
-- `use_pruned_graph::Bool = true`: whether to attempt heuristic pricing on a subset of arcs (number of arcs entering/leaving each node controlled in `prune_graph_outdegree_sequence`)
+- `use_pruned_graph::Bool = false`: whether to attempt heuristic pricing on a subset of arcs (number of arcs entering/leaving each node controlled in `prune_graph_outdegree_sequence`)
 - `exploration_method::String = "bestfirst"`: in what order to retrieve unexplored, nondominated subpaths / paths from queue.
 - Path elementarity: 
     - `use_ngroute::Bool = true`: whether to solve the *ng*-route relaxation [(Baldacci et al 2011)](https://pubsonline.informs.org/doi/10.1287/opre.1110.0975)
     - `neighborhoods::Union{Nothing, BitMatrix} = nothing` if solving the *ng*-route relaxation, the choice of *ng*-neighborhoods at each node: `neighborhoods[i][j] = 1` iff node `i` is in the *ng*-neighborhood of node `j` 
     - `ngroute_neighborhood_size::Int = Int(ceil(sqrt(graph.n_customers)))`: the number of customer nodes to include in the *ng*-set of each node
-    - `ngroute_neighborhood_charging_size::String` determines the size of *ng*-sets at charging stations, can be one of `"small"`, `"medium"`, `"large"`. Recommended value `"small"`
+    - `ngroute_neighborhood_charging_size::Int = 1`: the number of (nearest) customer nodes to include in the *ng*-set of each charging station, between `0` and `graph.n_customers` (each charging station is always in its own *ng*-set)
     - `use_adaptive_ngroute::Bool = true`: whether to adaptively grow *ng*-relaxations according to [Martinelli et al (2014)](https://www.sciencedirect.com/science/article/abs/pii/S0377221714004123)
 - Cutting planes
     - `use_SR3_cuts::Bool = true`: whether to use subset-row inequalities (includes *lm*-SRIs), first introduced in [Jepsen et al (2008)](https://pubsonline.informs.org/doi/10.1287/opre.1070.0449)
