@@ -265,6 +265,16 @@ function solve_pricing_problem(::Bidirectional, args...; kwargs...)
 end
 
 """
+    ExplorationMethod
+
+Order in which labeling explores unexplored labels: `BestFirst()` keeps them
+in a sorted set, `BreadthFirst()` in a first-in-first-out queue.
+"""
+abstract type ExplorationMethod end
+struct BestFirst <: ExplorationMethod end
+struct BreadthFirst <: ExplorationMethod end
+
+"""
     CGOptions(; kwargs...)
 
 Algorithm settings for column generation: pricing method and exploration
@@ -273,7 +283,7 @@ cuts, logging and the iteration limit.
 """
 Base.@kwdef struct CGOptions
     pricing_method::PricingMethod = SubpathStitching()
-    pricing_exploration_method::String = "bestfirst"
+    pricing_exploration_method::ExplorationMethod = BestFirst()
     use_pruned_graph::Bool = false
     prune_graph_outdegree_sequence::Vector{Int} = [3, 8]
     use_adaptive_ngroute::Bool = true
@@ -1566,6 +1576,8 @@ function add_label_to_collection_lmSR3_subpath!(
     return added
 end
 
+new_unexplored_states(::BestFirst, ::Type{T}) where {T <: Tuple} = SortedSet{T}()
+new_unexplored_states(::BreadthFirst, ::Type{T}) where {T <: Tuple} = T[]
 
 function get_next_state!(
     unexplored_states::Vector{T},

@@ -1222,6 +1222,12 @@ function parse_pricing_method(method::String)
     throw(ArgumentError("Unknown method \"$method\": expected \"ours\" or \"benchmark\"."))
 end
 
+function parse_exploration_method(method::String)
+    method == "bestfirst" && return BestFirst()
+    method == "breadthfirst" && return BreadthFirst()
+    throw(ArgumentError("Unknown pricing_exploration_method \"$method\": expected \"bestfirst\" or \"breadthfirst\"."))
+end
+
 function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     data::EVRPData, 
     graph::EVRPGraph,
@@ -1262,7 +1268,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     )
     options = CGOptions(
         pricing_method = parse_pricing_method(method),
-        pricing_exploration_method = pricing_exploration_method,
+        pricing_exploration_method = parse_exploration_method(pricing_exploration_method),
         use_pruned_graph = use_pruned_graph,
         prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
         use_adaptive_ngroute = use_adaptive_ngroute,

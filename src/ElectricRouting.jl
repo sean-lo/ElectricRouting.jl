@@ -30,6 +30,7 @@ export PiecewiseLinearIncreasingConcaveFunction,
 export ProblemSettings, CGOptions
 export PricingMethod, SubpathStitching, Monodirectional, Bidirectional,
     PricingResult, solve_pricing_problem
+export ExplorationMethod, BestFirst, BreadthFirst
 
 # Instances and graphs
 export generate_instance, generate_graph_from_data, prune_graph,

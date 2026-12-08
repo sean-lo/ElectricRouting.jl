@@ -389,7 +389,7 @@ function generate_path_labels_from_node(
     λcust::BitMatrix,
     λmemory::BitMatrix,
     ;
-    pricing_exploration_method::String = "bestfirst",
+    pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
 )
 
@@ -404,13 +404,7 @@ function generate_path_labels_from_node(
         }(Base.Order.ForwardOrdering())
         for current_node in data.N_nodes
     )
-    if pricing_exploration_method == "bestfirst"
-        unexplored_states = SortedSet{BPATH_VKEY_TYPE}()
-    elseif pricing_exploration_method == "breadthfirst"
-        unexplored_states = BPATH_VKEY_TYPE[]
-    else
-        error("Exploration method $pricing_exploration_method not recognized.")
-    end
+    unexplored_states = new_unexplored_states(pricing_exploration_method, BPATH_VKEY_TYPE)
 
     p = create_new_bpath_label(
         starting_node,
@@ -482,7 +476,7 @@ function generate_path_labels_all(
     λcust::BitMatrix,
     λmemory::BitMatrix,
     ;
-    pricing_exploration_method::String = "bestfirst",
+    pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
 )
 
@@ -683,7 +677,7 @@ function solve_pricing_problem(
     modified_costs::Matrix{Float64},
     λ::Dict{<:Any, Float64},
     ;
-    pricing_exploration_method::String = "bestfirst",
+    pricing_exploration_method::ExplorationMethod = BestFirst(),
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
