@@ -787,11 +787,13 @@ function compute_new_path(
                 max(
                     compute_end_charge(
                         charging_function,
-                        current_path.charge_end_max, # BendMax{p}
+                        # charging duration
                         max(
-                            0, 
+                            0,
                             s.P - current_path.time_end_earliest,
-                        ) # (P(s) - \TendMin{p})⁺
+                        ), # (P(s) - \TendMin{p})⁺
+                        # initial charge
+                        current_path.charge_end_max, # BendMax{p}
                     ),
                     s.charge_taken
                 ),
