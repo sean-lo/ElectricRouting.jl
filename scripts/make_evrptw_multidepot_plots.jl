@@ -95,8 +95,10 @@ for (
         p,
         xlabel = "x",
         ylabel = "y",
-        margin = 2Plots.mm,
-        # size = (500, 450),
+        left_margin = 1Plots.mm,
+        right_margin = 1Plots.mm,
+        top_margin = 1Plots.mm,
+        bottom_margin = -8Plots.mm,
         size = (500, 525),
         framestyle = :box,
     )
