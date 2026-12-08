@@ -829,6 +829,8 @@ function path_formulation_solve_integer_model!(
         Vector{Path},
     },
     printlist::Vector{String},
+    ;
+    verbose::Bool = true,
 )
     for (key, p) in keys(z)
         JuMP.set_integer(z[key, p])
@@ -847,7 +849,7 @@ function path_formulation_solve_integer_model!(
             "errored" => true,
             "artificial" => false,
         )
-        add_message!(printlist, "CGIP model errored.", verbose)
+        add_message!(printlist, "CGIP model errored.\n", verbose)
     else
         CGIP_results = Dict(
             "errored" => false,
@@ -1514,6 +1516,8 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             z,
             artificial_paths,
             printlist,
+            ;
+            verbose = verbose,
         )
         push!(CGIP_all_results, CGIP_results)
         if CGIP_results["errored"] 
