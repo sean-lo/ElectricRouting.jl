@@ -160,3 +160,71 @@ function check_paths_feasibility(
     end
     return failures
 end
+
+"""
+Checks that an integer solution, given as `(value, path)` pairs (e.g.
+`CGIP_results["paths"]`), is a valid EVRPTW solution:
+- values are integral and no artificial path is used;
+- every customer is covered at least once;
+- exactly `v_start[n]` vehicles start at each depot n, and at least
+  `v_end[n]` end there;
+- every route is feasible (`check_path_feasibility`).
+
+Returns `(valid, errors, warnings)`. Customers covered more than once, or
+visited more than once by the same route (allowed under ng-route
+relaxations), are reported as warnings: the master problem only imposes
+coverage ≥ 1.
+"""
+function check_solution_feasibility(
+    sol_paths::Vector{Tuple{Float64, Path}},
+    data::EVRPData,
+    ;
+    use_load::Bool = true,
+    use_time_windows::Bool = true,
+    atol::Float64 = 1e-6,
+)
+    errors = String[]
+    warnings = String[]
+    coverage = zeros(Float64, data.n_customers)
+    starts = Dict(n => 0.0 for n in data.N_depots)
+    ends = Dict(n => 0.0 for n in data.N_depots)
+    for (val, p) in sol_paths
+        if abs(val - round(val)) > atol
+            push!(errors, "fractional value $val for path $(p.arcs)")
+        end
+        if p.artificial
+            push!(errors, "artificial path used with value $val")
+            continue
+        end
+        (feasible, reason) = check_path_feasibility(
+            p, data;
+            use_load = use_load,
+            use_time_windows = use_time_windows,
+        )
+        if !feasible
+            push!(errors, "infeasible route $(get_nodes(p)): $reason")
+        end
+        if any(>(1), p.served)
+            push!(warnings, "non-elementary route $(get_nodes(p))")
+        end
+        coverage .+= val .* p.served
+        starts[p.arcs[1][1]] = get(starts, p.arcs[1][1], 0.0) + val
+        ends[p.arcs[end][2]] = get(ends, p.arcs[end][2], 0.0) + val
+    end
+    for i in data.N_customers
+        if coverage[i] < 1 - atol
+            push!(errors, "customer $i covered $(coverage[i]) times")
+        elseif coverage[i] > 1 + atol
+            push!(warnings, "customer $i covered $(coverage[i]) times")
+        end
+    end
+    for n in data.N_depots
+        if abs(starts[n] - data.v_start[n]) > atol
+            push!(errors, "$(starts[n]) vehicles start at depot $n, expected $(data.v_start[n])")
+        end
+        if ends[n] < data.v_end[n] - atol
+            push!(errors, "$(ends[n]) vehicles end at depot $n, expected at least $(data.v_end[n])")
+        end
+    end
+    return (isempty(errors), errors, warnings)
+end
