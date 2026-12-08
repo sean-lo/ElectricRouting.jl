@@ -14,6 +14,8 @@ compute_charging_duration(::LinearCharging, charge_lower::Real, charge_upper::Re
 compute_end_charge(::LinearCharging, charging_duration::Real, initial_charge::Real) =
     initial_charge + charging_duration
 
+invert(::LinearCharging) = LinearCharging()
+
 abstract type PiecewiseLinearIncreasingFunction end 
 
 struct PiecewiseLinearIncreasingConcaveFunction <: PiecewiseLinearIncreasingFunction
@@ -296,4 +298,144 @@ function compute_end_charge(
         return g.y_breakpoints[i] + (charging_duration * g.slopes[i])
     end
     return g.y_breakpoints[end]
+end
+
+"""
+    PiecewiseLinearFunction(xs, ys)
+
+Continuous piecewise-linear function through the points `(xs[k], ys[k])`,
+defined on `[xs[1], xs[end]]`, with `xs` sorted. Unlike a
+`PiecewiseLinearIncreasingFunction`, it can have any shape: flat pieces,
+neither convex nor concave. Evaluating it outside its domain returns the
+value at the nearest end.
+
+It represents the resource functions of the labeling algorithm of Nafstad,
+Desaulniers & Stålhane (2025), such as the earliest departure time as a
+function of the state of charge. `shift`, `clamp_time_window_forward` and
+`charge_envelope_forward` are the steps of their forward recursion (5)-(9).
+"""
+struct PiecewiseLinearFunction
+    xs::Vector{Float64}
+    ys::Vector{Float64}
+    function PiecewiseLinearFunction(xs::AbstractVector{<:Real}, ys::AbstractVector{<:Real})
+        @assert length(xs) == length(ys) ≥ 1
+        @assert issorted(xs)
+        return new(convert(Vector{Float64}, xs), convert(Vector{Float64}, ys))
+    end
+end
+
+function (f::PiecewiseLinearFunction)(x::Real)
+    x = clamp(x, f.xs[1], f.xs[end])
+    i = searchsortedlast(f.xs, x)
+    i >= length(f.xs) && return f.ys[end]
+    return f.ys[i] + (f.ys[i+1] - f.ys[i]) * (x - f.xs[i]) / (f.xs[i+1] - f.xs[i])
+end
+
+"""
+    PiecewiseLinearFunction(g, hi)
+
+The function `g` restricted to `[0, hi]`: a `PiecewiseLinearIncreasingFunction`,
+or `LinearCharging` (the identity). For example,
+`PiecewiseLinearFunction(invert(g), B)` is the time needed to charge from empty
+to each state of charge in `[0, B]`.
+"""
+function PiecewiseLinearFunction(g::PiecewiseLinearIncreasingFunction, hi::Real)
+    if hi > g.max_val + TIME_CHARGE_TOL
+        error("Interval [0, $hi] exceeds the domain [0, $(g.max_val)] of the piecewise linear function.")
+    end
+    xs = pwl_grid(0.0, Float64(hi), g.x_breakpoints)
+    return PiecewiseLinearFunction(xs, [g(min(x, g.max_val)) for x in xs])
+end
+
+PiecewiseLinearFunction(::LinearCharging, hi::Real) = PiecewiseLinearFunction([0.0, hi], [0.0, hi])
+
+"Sorted breakpoints in [lo, hi] from `lo`, `hi` and the given collections, without near-duplicates."
+function pwl_grid(lo::Float64, hi::Float64, collections...)
+    pts = Float64[lo, hi]
+    for c in collections, x in c
+        lo < x < hi && push!(pts, x)
+    end
+    sort!(pts)
+    grid = Float64[pts[1]]
+    for x in pts[2:end]
+        x - grid[end] > 1e-9 && push!(grid, x)
+    end
+    return grid
+end
+
+"Points of `xs` plus the points where the linear interpolation of `ys` crosses `level`."
+function pwl_add_crossings(xs::Vector{Float64}, ys::Vector{Float64}, level::Float64)
+    new_xs = Float64[xs[1]]
+    new_ys = Float64[ys[1]]
+    for i in 1:length(xs)-1
+        a, b = ys[i], ys[i+1]
+        if (a - level) * (b - level) < 0
+            push!(new_xs, xs[i] + (level - a) / (b - a) * (xs[i+1] - xs[i]))
+            push!(new_ys, level)
+        end
+        push!(new_xs, xs[i+1])
+        push!(new_ys, b)
+    end
+    return (new_xs, new_ys)
+end
+
+"""
+    shift(f, q, t)
+
+Travel along an arc that uses energy `q` and time `t`, for `f` defined on
+`[0, y_max]`: y ↦ f(y + q) + t on `[0, y_max - q]`. Returns `nothing` if
+`y_max < q` (no state of charge suffices).
+"""
+function shift(f::PiecewiseLinearFunction, q::Real, t::Real)
+    y_max = f.xs[end] - q
+    y_max < - TIME_CHARGE_TOL && return nothing
+    y_max = max(y_max, 0.0)
+    xs = pwl_grid(0.0, y_max, f.xs .- q)
+    return PiecewiseLinearFunction(xs, [f(x + q) + t for x in xs])
+end
+
+"""
+    clamp_time_window_forward(f, α, β)
+
+Arrival in the time window `[α, β]`, for a nondecreasing `f`: max(α, f),
+restricted to where f ≤ β. Returns `nothing` if f > β everywhere.
+"""
+function clamp_time_window_forward(f::PiecewiseLinearFunction, α::Real, β::Real)
+    f.ys[1] > β + TIME_CHARGE_TOL && return nothing
+    (xs, ys) = pwl_add_crossings(f.xs, f.ys, Float64(α))
+    (xs, ys) = pwl_add_crossings(xs, ys, Float64(β))
+    # f is nondecreasing: keep the prefix where it is at most β
+    n = something(findfirst(>(β + TIME_CHARGE_TOL), ys), length(ys) + 1) - 1
+    return PiecewiseLinearFunction(xs[1:n], max.(Float64(α), ys[1:n]))
+end
+
+"""
+    charge_envelope_forward(f, G, B)
+
+Charging (or not) at a station, for `f` defined on `[0, y_max]` and `G` the
+time needed to charge from empty: y ↦ G(y) + min over y0 ≤ min(y, y_max) of
+(f(y0) - G(y0)), on `[0, B]`. With y0 = y (no charging) it is at most f.
+"""
+function charge_envelope_forward(f::PiecewiseLinearFunction, G::PiecewiseLinearFunction, B::Real)
+    xs = pwl_grid(0.0, f.xs[end], f.xs, G.xs)
+    φ = [f(x) - G(x) for x in xs]
+    # running minimum of φ, exact between breakpoints
+    m_xs = Float64[xs[1]]
+    m_ys = Float64[φ[1]]
+    M = φ[1]
+    for i in 1:length(xs)-1
+        a, b = φ[i], φ[i+1]
+        if b < M
+            if a > M
+                push!(m_xs, xs[i] + (M - a) / (b - a) * (xs[i+1] - xs[i]))
+                push!(m_ys, M)
+            end
+            M = b
+        end
+        push!(m_xs, xs[i+1])
+        push!(m_ys, M)
+    end
+    m = PiecewiseLinearFunction(m_xs, m_ys)    # constant beyond y_max, since evaluation clamps
+    grid = pwl_grid(0.0, Float64(B), m.xs, G.xs)
+    return PiecewiseLinearFunction(grid, [G(y) + m(y) for y in grid])
 end

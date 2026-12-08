@@ -17,16 +17,23 @@ and the path is feasible iff there exist charging times τ_k ≥ 0 such that
 (i) the load is at most the capacity, (ii) b_k ∈ [0, B] and
 (iii) t_k ∈ [α_{n_k}, β_{n_k}] for all k (α = 0, β = T at depots and stations).
 
-Existence of τ is decided by a forward recursion over departure state of
-charge, the same recursion as (5)-(9) in Nafstad, Desaulniers & Stålhane
-(2025): f[y+1] is the earliest departure time from the current node with
-state of charge exactly y. It is evaluated exactly on the integer grid
-y ∈ 0:B. This is exact for the current model, where all times and charges are
-integers and charging is linear with rate 1 (charge is measured in units of
-charging time, see `read_evrptw_instance`).
+Existence of τ is decided exactly by the forward recursion (5)-(9) of Nafstad,
+Desaulniers & Stålhane (2025), on continuous time and charge. f(y) is the
+earliest departure time from the current node with state of charge at least
+y; it is nondecreasing, continuous and piecewise linear on an interval
+[0, y_max] (a `PiecewiseLinearFunction`). Starting from f(y) = 0 on [0, B]
+at the depot (leaving with less than a full battery never helps):
+- travel along (i, j) (`shift`): y ↦ f(y + q_ij) + t_ij, for y ∈ [0, y_max - q_ij];
+- arrival at j (`clamp_time_window_forward`): max(α_j, ·), keeping only the
+  part ≤ β_j (and ≤ T);
+- charging at a station (`charge_envelope_forward`):
+  f(y) = G(y) + min_{0 ≤ y0 ≤ min(y, y_max)} (f(y0) - G(y0)) for y ∈ [0, B],
+  where G = g⁻¹ is the time needed to charge from empty to y (G(y) = y for
+  `LinearCharging`); it is convex for a concave g, which this recursion does
+  not need.
+The path is feasible iff the domain never becomes empty. Comparisons allow
+the tolerance TIME_CHARGE_TOL.
 """
-
-const INFEASIBLE_TIME = typemax(Int) ÷ 4
 
 function check_path_feasibility(
     p::Path,
@@ -34,6 +41,7 @@ function check_path_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
+    charging_function = LinearCharging(),
 )
     # Artificial paths are infeasible by construction; nothing to check.
     if p.artificial
@@ -87,47 +95,23 @@ function check_path_feasibility(
         end
     end
 
-    # (ii)-(iii) Time and charge: forward recursion on the SoC grid
-    B = data.B
-    f = fill(INFEASIBLE_TIME, B + 1)
-    f[B + 1] = 0                        # t_0 = 0, b_0 = B
-    f_tw = fill(INFEASIBLE_TIME, B + 1)
+    # (ii)-(iii) Time and charge: forward recursion on the earliest departure
+    # time as a piecewise-linear function of the state of charge
+    G = PiecewiseLinearFunction(invert(charging_function), data.B)
+    f = PiecewiseLinearFunction([0.0, data.B], [0.0, 0.0])
     for k in 2:length(nodes)
         i, j = nodes[k-1], nodes[k]
-        e, t = data.q[i, j], data.t[i, j]
-        fill!(f_tw, INFEASIBLE_TIME)
-        # Travel, then time window at j:
-        # arriving at j with charge y ≥ 0 means leaving i with charge y + e ≤ B.
-        for y in 0:(B - e)
-            dep = f[y + e + 1]
-            dep == INFEASIBLE_TIME && continue
-            arr = dep + t
-            if use_time_windows
-                arr = max(arr, data.α[j])
-                arr > data.β[j] && continue
-            end
-            arr > data.T && continue
-            f_tw[y + 1] = arr
+        f = shift(f, data.q[i, j], data.t[i, j])
+        if isnothing(f)
+            return (false, "not enough charge to travel from node $i to node $j (position $k)")
         end
-        # Charging, at charging stations only (linear, rate 1, capped at B):
-        # f(y) = min( f_tw(y), min_{y0 ≤ y} f_tw(y0) + (y - y0) )
-        if j in data.N_charging
-            best = INFEASIBLE_TIME
-            for y in 0:B
-                if f_tw[y + 1] != INFEASIBLE_TIME
-                    best = min(best, f_tw[y + 1] - y)
-                end
-                charged = (best == INFEASIBLE_TIME ? INFEASIBLE_TIME : best + y)
-                f[y + 1] = min(f_tw[y + 1], charged)
-                if f[y + 1] > data.T
-                    f[y + 1] = INFEASIBLE_TIME
-                end
-            end
-        else
-            f .= f_tw
-        end
-        if all(==(INFEASIBLE_TIME), f)
+        (α, β) = use_time_windows ? (data.α[j], min(data.β[j], data.T)) : (0, data.T)
+        f = clamp_time_window_forward(f, α, β)
+        if isnothing(f)
             return (false, "no feasible time/charge schedule reaching node $j (position $k)")
+        end
+        if j in data.N_charging
+            f = clamp_time_window_forward(charge_envelope_forward(f, G, data.B), 0, data.T)
         end
     end
 
@@ -144,6 +128,7 @@ function check_paths_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
+    charging_function = LinearCharging(),
 ) where {T}
     failures = Tuple{T, Int, String}[]
     for (key, paths) in pairs(some_paths)
@@ -152,6 +137,7 @@ function check_paths_feasibility(
                 p, data;
                 use_load = use_load,
                 use_time_windows = use_time_windows,
+                charging_function = charging_function,
             )
             if !feasible
                 push!(failures, (key, ind, reason))
@@ -181,6 +167,7 @@ function check_solution_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
+    charging_function = LinearCharging(),
     atol::Float64 = 1e-6,
 )
     errors = String[]
@@ -200,6 +187,7 @@ function check_solution_feasibility(
             p, data;
             use_load = use_load,
             use_time_windows = use_time_windows,
+            charging_function = charging_function,
         )
         if !feasible
             push!(errors, "infeasible route $(get_nodes(p)): $reason")

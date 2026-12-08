@@ -3,6 +3,7 @@
 
 using Test
 using ElectricRouting
+using ElectricRouting: shift, clamp_time_window_forward, charge_envelope_forward
 
 # Concave piecewise-linear charging function: slopes 5.2, 3.4, 1.5 on
 # time intervals of length 2, 5, 3 (breakpoints at t = 0, 2, 7, 10).
@@ -75,5 +76,49 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         for (τ, y0) in [(0, 3), (7, 3), (50, 20)]
             @test compute_end_charge(l, τ, y0) ≈ compute_end_charge(g1, τ, y0)
         end
+    end
+
+    @testset "PiecewiseLinearFunction" begin
+        h = PiecewiseLinearFunction([0, 2, 5], [1, 1, 4])
+        @test h(0) == 1
+        @test h(1) == 1
+        @test h(3.5) == 2.5
+        @test h(-1) == 1     # outside the domain: value at the nearest end
+        @test h(10) == 4
+
+        # conversions
+        F = PiecewiseLinearFunction(f, 10)
+        @test all(F(x) ≈ f(x) for x in 0:0.5:10)
+        finv = invert(f)
+        Finv = PiecewiseLinearFunction(finv, f.inv_max_val)
+        @test all(Finv(y) ≈ finv(y) for y in 0:0.5:f.inv_max_val)
+        @test_throws ErrorException PiecewiseLinearFunction(finv, 40)
+        L = PiecewiseLinearFunction(invert(LinearCharging()), 7)
+        @test L(3) == 3 && L.xs[end] == 7
+
+        # travel: y ↦ h(y + 2) + 10 on [0, 3]
+        s = shift(h, 2, 10)
+        @test s.xs[end] == 3
+        @test s(0) == 11 && s(1.5) == 12.5 && s(3) == 14
+        @test isnothing(shift(h, 6, 0))
+
+        # time window [3, 8] on y ↦ y: max(3, y) on [0, 8]
+        c = clamp_time_window_forward(PiecewiseLinearFunction([0, 10], [0, 10]), 3, 8)
+        @test c.xs[end] ≈ 8
+        @test c(0) == 3 && c(5) == 5
+        @test isnothing(clamp_time_window_forward(PiecewiseLinearFunction([0, 1], [9, 10]), 3, 8))
+
+        # charging, linear: depart at time 5 with any charge up to 4,
+        # then y ↦ y + 5 - min(y, 4) on [0, 10]
+        e = charge_envelope_forward(PiecewiseLinearFunction([0, 4], [5, 5]),
+            PiecewiseLinearFunction(LinearCharging(), 10), 10)
+        @test e.xs[end] == 10
+        @test e(2) ≈ 5 && e(4) ≈ 5 && e(7) ≈ 8 && e(10) ≈ 11
+
+        # charging from empty at time 0 with the Montoya function
+        B = 4000
+        G = PiecewiseLinearFunction(invert(montoya_charging_function(B)), B)
+        e = charge_envelope_forward(PiecewiseLinearFunction([0], [0]), G, B)
+        @test e(0.84B) ≈ 0.6B && e(0.96B) ≈ 0.8B && e(B) ≈ B
     end
 end

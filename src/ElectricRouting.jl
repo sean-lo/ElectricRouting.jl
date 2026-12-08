@@ -26,6 +26,7 @@ export LinearCharging,
     PiecewiseLinearIncreasingConcaveFunction,
     montoya_charging_function,
     PiecewiseLinearIncreasingConvexFunction,
+    PiecewiseLinearFunction,
     invert, compute_charging_duration, compute_end_charge
 
 # Problem settings
