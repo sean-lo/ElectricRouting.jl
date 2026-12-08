@@ -227,6 +227,27 @@ Base.@kwdef struct ProblemSettings{F}
     charging_function::F
 end
 
+"""
+    CGOptions(; kwargs...)
+
+Algorithm settings for column generation: pricing method and exploration
+order, heuristic pricing on pruned graphs, adaptive ng-routes, subset-row
+cuts, logging and the iteration limit.
+"""
+Base.@kwdef struct CGOptions
+    method::String = "ours"
+    pricing_exploration_method::String = "bestfirst"
+    use_pruned_graph::Bool = false
+    prune_graph_outdegree_sequence::Vector{Int} = [3, 8]
+    use_adaptive_ngroute::Bool = true
+    use_SR3_cuts::Bool = true
+    use_lmSR3_cuts::Bool = true
+    max_SR3_cuts::Int = 5
+    randomize_cuts::Bool = false
+    verbose::Bool = true
+    max_iters::Float64 = Inf
+end
+
 function add_message!(
     printlist::Vector{String}, 
     message::String, 

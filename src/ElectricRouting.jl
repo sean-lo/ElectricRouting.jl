@@ -27,7 +27,7 @@ export PiecewiseLinearIncreasingConcaveFunction,
     invert, compute_charging_duration, compute_end_charge
 
 # Problem settings
-export ProblemSettings
+export ProblemSettings, CGOptions
 
 # Instances and graphs
 export generate_instance, generate_graph_from_data, prune_graph,

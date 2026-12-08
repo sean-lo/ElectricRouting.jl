@@ -443,15 +443,12 @@ function path_formulation_column_generation_find_nondominated_paths(
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
+    options::CGOptions,
     CG_params::Dict{String, Any},
     CGLP_results::Dict{String, Any},
     printlist::Vector{String},
     ;
-    method::String = "ours",
-    prune_graph_outdegree_sequence::Vector{Int} = Int[],
-    pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
-    verbose::Bool = false,
     time_limit::Float64 = Inf,
 )
     """
@@ -473,31 +470,35 @@ function path_formulation_column_generation_find_nondominated_paths(
 
     found_paths_with_pruned_graph = false
     prune_graph_outdegree_sequence = [
-        k for k in prune_graph_outdegree_sequence
+        k for k in (
+            options.use_pruned_graph 
+            ? options.prune_graph_outdegree_sequence 
+            : Int[]
+        )
             if k < data.n_customers
     ]
 
     for k in prune_graph_outdegree_sequence
         pruned_graph = prune_graph(graph, modified_costs; k = k)
 
-        if method == "ours"
+        if options.method == "ours"
             (timed_out, generated_paths, generated_paths_count, subpath_labels_time, path_labels_time) = subproblem_iteration_ours(
                 data, pruned_graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                pricing_exploration_method = pricing_exploration_method,
+                pricing_exploration_method = options.pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
-        elseif method == "benchmark"
+        elseif options.method == "benchmark"
             subpath_labels_time = 0.0
             (timed_out, generated_paths, generated_paths_count, path_labels_time) = subproblem_iteration_benchmark(
                 data, pruned_graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                pricing_exploration_method = pricing_exploration_method,
+                pricing_exploration_method = options.pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -514,7 +515,7 @@ function path_formulation_column_generation_find_nondominated_paths(
                 "- H",
                 k,
             ),
-            verbose,
+            options.verbose,
         )
         if timed_out
             push!(CG_params["sp_base_time_taken"], subpath_labels_total_time)
@@ -530,24 +531,24 @@ function path_formulation_column_generation_find_nondominated_paths(
     end
 
     if !found_paths_with_pruned_graph
-        if method == "ours"
+        if options.method == "ours"
             (timed_out, generated_paths, generated_paths_count, subpath_labels_time, path_labels_time) = subproblem_iteration_ours(
                 data, graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                pricing_exploration_method = pricing_exploration_method,
+                pricing_exploration_method = options.pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
-        elseif method == "benchmark"
+        elseif options.method == "benchmark"
             subpath_labels_time = 0.0
             (timed_out, generated_paths, generated_paths_count, path_labels_time) = subproblem_iteration_benchmark(
                 data, graph, settings,
                 modified_costs,
                 CGLP_results["λ"], 
                 ;
-                pricing_exploration_method = pricing_exploration_method,
+                pricing_exploration_method = options.pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -563,7 +564,7 @@ function path_formulation_column_generation_find_nondominated_paths(
                 generated_paths_count,
                 (found_paths_with_pruned_graph ? "- H" : ""),
             ),
-            verbose,
+            options.verbose,
         )
         if timed_out
             push!(CG_params["sp_base_time_taken"], subpath_labels_total_time)
@@ -597,6 +598,7 @@ function path_formulation_column_generation!(
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
+    options::CGOptions,
     artificial_paths::Dict{
         Tuple{NTuple{3, Int}, NTuple{3, Int}},
         Vector{Path},
@@ -618,14 +620,8 @@ function path_formulation_column_generation!(
     },
     printlist::Vector{String},
     ;
-    method::String = "ours",
-    use_pruned_graph::Bool = false,
-    prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
-    pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
-    verbose::Bool = true,
     time_limit::Float64 = Inf,
-    max_iters::Float64 = Inf,
 ) where {T}
 
     start_time = time()
@@ -652,7 +648,7 @@ function path_formulation_column_generation!(
 
     while (
         !converged
-        && max_iters > counter
+        && options.max_iters > counter
     )
         counter += 1
 
@@ -665,7 +661,7 @@ function path_formulation_column_generation!(
             data,
             artificial_paths,
             ;
-            verbose = verbose,
+            verbose = options.verbose,
         )
         if CGLP_results["errored"]
             break
@@ -675,19 +671,12 @@ function path_formulation_column_generation!(
             data,
             graph,
             settings,
+            options,
             CG_params,
             CGLP_results,
             printlist,
             ;
-            method = method,
-            prune_graph_outdegree_sequence = (
-                use_pruned_graph 
-                ? prune_graph_outdegree_sequence
-                : Int[]
-            ),
-            pricing_exploration_method = pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
-            verbose = verbose,
             time_limit = time_limit - (time() - start_time),
         )
         if timed_out
@@ -728,9 +717,9 @@ function path_formulation_column_generation!(
                 CG_params["sp_full_time_taken"][counter],                
                 CG_params["lp_relaxation_constraint_time_taken"][counter],
                 CG_params["number_of_new_paths"][counter],
-                (use_pruned_graph ? "- H" : ""),
+                (options.use_pruned_graph ? "- H" : ""),
             ),
-            verbose,
+            options.verbose,
         )
 
         # cycling detection
@@ -740,7 +729,7 @@ function path_formulation_column_generation!(
             && !converged
         )
             CG_params["cycled"] = true
-            add_message!(printlist, "CG cycling error.\n", verbose)
+            add_message!(printlist, "CG cycling error.\n", options.verbose)
             break
         end
     end
@@ -773,7 +762,7 @@ function path_formulation_column_generation!(
             sum(CG_params["sp_full_time_taken"]),
             sum(CG_params["lp_relaxation_constraint_time_taken"]),
         ),
-        verbose,
+        options.verbose,
     )
 
     return (timed_out, CGLP_results, CG_params)
@@ -1279,6 +1268,19 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         use_nonlinear_charging = use_nonlinear_charging,
         charging_function = charging_function,
     )
+    options = CGOptions(
+        method = method,
+        pricing_exploration_method = pricing_exploration_method,
+        use_pruned_graph = use_pruned_graph,
+        prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
+        use_adaptive_ngroute = use_adaptive_ngroute,
+        use_SR3_cuts = use_SR3_cuts,
+        use_lmSR3_cuts = use_lmSR3_cuts,
+        max_SR3_cuts = max_SR3_cuts,
+        randomize_cuts = randomize_cuts,
+        verbose = verbose,
+        max_iters = max_iters,
+    )
 
 
     printlist = String[]
@@ -1417,19 +1419,13 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         # Run column generation
         (timed_out, CGLP_results, CG_params) = path_formulation_column_generation!(
             model, z, SR3_constraints,
-            data, graph, settings,
+            data, graph, settings, options,
             artificial_paths,
             some_paths, path_costs, path_service,
             printlist,
             ;
-            method = method,
-            use_pruned_graph = use_pruned_graph,
-            prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
-            pricing_exploration_method = pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
-            verbose = verbose,
             time_limit = time_limit - (time() - start_time),
-            max_iters = max_iters,
         )
         push!(CGLP_all_results, CGLP_results)
         push!(CG_all_params, CG_params)
