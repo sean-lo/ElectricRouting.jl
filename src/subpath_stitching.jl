@@ -1,4 +1,4 @@
-mutable struct SubpathLabel <: Label
+Base.@kwdef mutable struct SubpathLabel <: Label
     cost::Float64
     time_taken::Int
     time_end_earliest::Int
@@ -85,7 +85,7 @@ const SUBPATH_VKEY_TYPE = Tuple{
     Vector{Int},
 }
 
-mutable struct PPathLabel <: Label
+Base.@kwdef mutable struct PPathLabel <: Label
     cost::Float64
     time_end_earliest::Int
     charge_end_max::Int
@@ -176,22 +176,22 @@ function create_new_subpath_label(
     ng_residue = copy(ng_neighborhoods[:, starting_node])
 
     return SubpathLabel(
-        0.0,                                # cost
-        0,                                  # time_taken
-        0,                                  # time_end_earliest
-        data.T,                             # time_start_latest
-        0,                                  # charge_taken
-        0,                                  # load
-        0,                                  # P
-        0,                                  # Q
-        zeros(Int, data.n_customers),       # served
-        [starting_node,],                   # nodes
-        ng_fset,                            # ng_fset
-        ng_bset,                            # ng_bset
-        ng_residue,                         # ng_residue
-        falses(n_cuts),                     # cut_flabels
-        falses(n_cuts),                     # cut_blabels
-        copy(λmemory[:, starting_node]),    # cut_mlabels
+        cost = 0.0,
+        time_taken = 0,
+        time_end_earliest = 0,
+        time_start_latest = data.T,
+        P = 0,
+        Q = 0,
+        charge_taken = 0,
+        load = 0,
+        served = zeros(Int, data.n_customers),
+        nodes = [starting_node,],
+        ng_fset = ng_fset,
+        ng_bset = ng_bset,
+        ng_residue = ng_residue,
+        cut_flabels = falses(n_cuts),
+        cut_blabels = falses(n_cuts),
+        cut_mlabels = copy(λmemory[:, starting_node]),
     )
 end
 
@@ -673,17 +673,17 @@ function create_new_path_label(
     ng_fset[starting_node] = true
 
     return PPathLabel(
-        0.0,                            # cost
-        0,                              # time_end_earliest
-        data.B,                         # charge_end_max
-        0,                              # load
-        SubpathLabel[],                 # subpath_labels
-        Int[],                          # charging_amounts_max
-        Int[],                          # charging_amounts
-        zeros(Int, data.n_customers),   # served
-        Int[starting_node,],            # nodes
-        ng_fset,                        # ng_fset
-        falses(n_cuts),                 # cut_flabels
+        cost = 0.0,
+        time_end_earliest = 0,
+        charge_end_max = data.B,
+        load = 0,
+        subpath_label_vkeys = SUBPATH_VKEY_TYPE[],
+        charging_amounts_max = Int[],
+        charging_amounts = Int[],
+        served = zeros(Int, data.n_customers),
+        nodes = Int[starting_node,],
+        ng_fset = ng_fset,
+        cut_flabels = falses(n_cuts),
     )
 end
 

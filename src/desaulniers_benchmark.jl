@@ -1,4 +1,4 @@
-mutable struct BPathLabel <: Label
+Base.@kwdef mutable struct BPathLabel <: Label
     cost::Float64
     nodes::Vector{Int}
     excesses::Vector{Int}
@@ -61,16 +61,18 @@ function create_new_bpath_label(
     ng_fset[starting_node] = true
 
     return BPathLabel(
-        0.0,
-        [starting_node],
-        Int[], Int[],
-        0,
-        # 0, 0, data.B, data.B, -data.B,
-        0, 0, 0, 
-        0,
-        falses(data.n_customers),
-        ng_fset,
-        falses(n_cuts),
+        cost = 0.0,
+        nodes = [starting_node],
+        excesses = Int[],
+        slacks = Int[],
+        recharged = 0,
+        time_mincharge = 0,
+        time_maxcharge = 0,
+        time_maxrecharge = 0,
+        load = 0,
+        served = falses(data.n_customers),
+        ng_fset = ng_fset,
+        cut_flabels = falses(n_cuts),
     )
 end
 
