@@ -454,7 +454,7 @@ function path_formulation_column_generation_find_nondominated_paths(
         [data.B], [1],
     ),
     prune_graph_outdegree_sequence::Vector{Int} = Int[],
-    exploration_method::String = "bestfirst",
+    pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
     verbose::Bool = false,
     time_limit::Float64 = Inf,
@@ -495,7 +495,7 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_time_windows = use_time_windows,
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
-                exploration_method = exploration_method,
+                pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -510,7 +510,7 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_time_windows = use_time_windows,
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
-                exploration_method = exploration_method,
+                pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -553,7 +553,7 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_time_windows = use_time_windows,
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
-                exploration_method = exploration_method,
+                pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -568,7 +568,7 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_time_windows = use_time_windows,
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
-                exploration_method = exploration_method,
+                pricing_exploration_method = pricing_exploration_method,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -647,7 +647,7 @@ function path_formulation_column_generation!(
     ),
     use_pruned_graph::Bool = false,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
-    exploration_method::String = "bestfirst",
+    pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
     verbose::Bool = true,
     time_limit::Float64 = Inf,
@@ -714,7 +714,7 @@ function path_formulation_column_generation!(
                 ? prune_graph_outdegree_sequence
                 : Int[]
             ),
-            exploration_method = exploration_method,
+            pricing_exploration_method = pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
             verbose = verbose,
             time_limit = time_limit - (time() - start_time),
@@ -1284,7 +1284,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     ),
     use_pruned_graph::Bool = false,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
-    exploration_method::String = "bestfirst",
+    pricing_exploration_method::String = "bestfirst",
     ngroute_neighborhood_size::Int = Int(ceil(sqrt(data.n_customers))),
     ngroute_neighborhood_charging_size::Int = 1,
     ng_neighborhoods::BitMatrix = compute_ngroute_neighborhoods(
@@ -1319,7 +1319,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             use time windows?:              %s
 
             method:                         %s
-            exploration method:             %S
+            pricing exploration method:     %S
             """,
             data.n_customers,
             data.n_depots,
@@ -1328,7 +1328,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             use_load,
             use_time_windows,
             method,
-            exploration_method,
+            pricing_exploration_method,
         )
     )
     push!(start_printlist, 
@@ -1452,7 +1452,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             charging_function = charging_function,
             use_pruned_graph = use_pruned_graph,
             prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
-            exploration_method = exploration_method,
+            pricing_exploration_method = pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
             verbose = verbose,
             time_limit = time_limit - (time() - start_time),

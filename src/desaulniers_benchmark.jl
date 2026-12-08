@@ -396,7 +396,7 @@ function generate_path_labels_from_node(
     λcust::BitMatrix,
     λmemory::BitMatrix,
     ;
-    exploration_method::String = "bestfirst",
+    pricing_exploration_method::String = "bestfirst",
     time_limit::Float64 = Inf,
 )
 
@@ -411,12 +411,12 @@ function generate_path_labels_from_node(
         }(Base.Order.ForwardOrdering())
         for current_node in data.N_nodes
     )
-    if exploration_method == "bestfirst"
+    if pricing_exploration_method == "bestfirst"
         unexplored_states = SortedSet{BPATH_VKEY_TYPE}()
-    elseif exploration_method == "breadthfirst"
+    elseif pricing_exploration_method == "breadthfirst"
         unexplored_states = BPATH_VKEY_TYPE[]
     else
-        error("Exploration method $exploration_method not recognized.")
+        error("Exploration method $pricing_exploration_method not recognized.")
     end
 
     p = create_new_bpath_label(
@@ -492,7 +492,7 @@ function generate_path_labels_all(
     λcust::BitMatrix,
     λmemory::BitMatrix,
     ;
-    exploration_method::String = "bestfirst",
+    pricing_exploration_method::String = "bestfirst",
     time_limit::Float64 = Inf,
 )
 
@@ -524,7 +524,7 @@ function generate_path_labels_all(
             λcust,
             λmemory,
             ;
-            exploration_method = exploration_method,
+            pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
         )
         if timed_out
@@ -708,7 +708,7 @@ function subproblem_iteration_benchmark(
     charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
         [data.B], [1],
     ),
-    exploration_method::String = "bestfirst",
+    pricing_exploration_method::String = "bestfirst",
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
@@ -752,7 +752,7 @@ function subproblem_iteration_benchmark(
         λcust,
         λmemory,
         ;
-        exploration_method = exploration_method,
+        pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
     )
     path_labels_time = round(path_labels_time, digits=3)

@@ -32,7 +32,7 @@ Important arguments:
     - `use_nonlinear_charging::Bool = true`: whether to use nonlinear charging schedule $g$.
     - `charging_function::PiecewiseLinearIncreasingConcaveFunction`: definition of concave charging schedule $g$ to use (only piecewise linear functions currently supported)
 - `use_pruned_graph::Bool = false`: whether to attempt heuristic pricing on a subset of arcs (number of arcs entering/leaving each node controlled in `prune_graph_outdegree_sequence`)
-- `exploration_method::String = "bestfirst"`: in what order to retrieve unexplored, nondominated subpaths / paths from queue.
+- `pricing_exploration_method::String = "bestfirst"`: in what order to retrieve unexplored, nondominated subpaths / paths from queue.
 - Path elementarity: pricing always solves the *ng*-route relaxation [(Baldacci et al 2011)](https://pubsonline.informs.org/doi/10.1287/opre.1110.0975). For elementary routes, use full neighborhoods: `ng_neighborhoods = compute_ngroute_neighborhoods(graph, graph.n_customers, graph.n_customers)`.
     - `ngroute_neighborhood_size::Int = Int(ceil(sqrt(graph.n_customers)))`: the number of customer nodes to include in the *ng*-set of each node
     - `ngroute_neighborhood_charging_size::Int = 1`: the number of (nearest) customer nodes to include in the *ng*-set of each charging station, between `0` and `graph.n_customers` (each charging station is always in its own *ng*-set)
