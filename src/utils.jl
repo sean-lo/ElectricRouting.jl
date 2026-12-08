@@ -1339,6 +1339,70 @@ function prepare_lambda(
     return λvals, λcust
 end
 
+"""
+    CutFamily
+
+Subset-row cut duals as seen by pricing: `NoCuts()` when no cuts are active,
+`SR3Cuts(vals, cust)` for subset-row inequalities on customer triples, where
+`vals[c]` is the dual of cut `c` and `cust[c, i]` marks node `i` in cut `c`.
+Labeling functions dispatch on it, so each labeling loop is compiled for the
+cut family in use.
+"""
+abstract type CutFamily end
+struct NoCuts <: CutFamily end
+struct SR3Cuts <: CutFamily
+    vals::Vector{Float64}
+    cust::BitMatrix
+end
+
+num_cuts(::NoCuts) = 0
+num_cuts(cuts::SR3Cuts) = length(cuts.vals)
+
+function prepare_cuts(
+    λ::Dict{NTuple{3, Int}, Float64},
+    n_nodes::Int,
+)
+    isempty(λ) && return NoCuts()
+    return SR3Cuts(prepare_lambda(λ, n_nodes)...)
+end
+
+"""
+    update_cut_labels!(l::Label, next_node, cuts)
+
+Update the cut state and reduced cost of label `l` when it is extended to
+`next_node`.
+"""
+update_cut_labels!(l::Label, next_node::Int, ::NoCuts) = nothing
+
+function update_cut_labels!(
+    l::Label,
+    next_node::Int,
+    cuts::SR3Cuts,
+)
+    ## IMPORTANT: update cost before flabels
+    ## since flabels affect cost
+    SR3_update_cost!(l, next_node, cuts.vals, cuts.cust)
+    SR3_update_cut_flabels!(l, next_node, cuts.cust)
+    return
+end
+
+"""
+    cost_dominates(l1::Label, l2::Label, cuts)
+
+Reduced-cost part of the dominance test: whether `l1`'s reduced cost, plus the
+largest cut duals it may still have to pay that `l2` does not, is at most
+`l2`'s.
+"""
+cost_dominates(l1::Label, l2::Label, ::NoCuts) = l1.cost ≤ l2.cost
+
+function cost_dominates(
+    l1::Label,
+    l2::Label,
+    cuts::SR3Cuts,
+)
+    return l1.cost - l2.cost ≤ sum(cuts.vals[l1.cut_flabels .& .~l2.cut_flabels])
+end
+
 function bitvector_dominates(
     v1::BitVector,
     v2::BitVector,

@@ -3,7 +3,7 @@
 
 using Test
 using ElectricRouting
-using ElectricRouting: PPathLabel, SubpathLabel, SUBPATH_VKEY_TYPE, compute_new_path
+using ElectricRouting: PPathLabel, SubpathLabel, SUBPATH_VKEY_TYPE, compute_new_path, NoCuts
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 
@@ -65,8 +65,7 @@ s = SubpathLabel(
             use_nonlinear_charging = true,
             charging_function = g,
         ),
-        "NoCuts",
-        Float64[],
+        NoCuts(),
     )
     @test feasible
     # Charge after charging for τ = 10 from y0, computed from first principles

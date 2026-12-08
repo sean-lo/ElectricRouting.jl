@@ -197,19 +197,6 @@ function update_subpath_ngroute!(
     return 
 end
 
-function update_subpath_cut_labels_SR3!(
-    new_subpath::SubpathLabel,
-    next_node::Int,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
-)
-    ## IMPORTANT: update cost before flabels
-    ## since flabels affect cost
-    SR3_update_cost!(new_subpath, next_node, λvals, λcust)
-    SR3_update_cut_flabels!(new_subpath, next_node, λcust)
-    return
-end
-
 function compute_new_subpath(
     current_subpath::SubpathLabel,
     data::EVRPData,
@@ -219,9 +206,7 @@ function compute_new_subpath(
     next_node::Int,
     settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
-    cuts::String,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
+    cuts::CutFamily,
 )
     # customer service
     if current_subpath.ng_fset[next_node]
@@ -297,9 +282,7 @@ function compute_new_subpath(
     update_subpath_ngroute!(new_subpath, next_node, ng_neighborhoods)
 
     # Cuts
-    if cuts == "SR3"
-        update_subpath_cut_labels_SR3!(new_subpath, next_node, λvals, λcust)
-    end
+    update_cut_labels!(new_subpath, next_node, cuts)
 
     return (true, new_subpath)
 end
@@ -308,18 +291,11 @@ function subpath_dominates(
     s1::SubpathLabel, 
     s2::SubpathLabel,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
 )
     # Reduced cost comparison (depends on cuts)
-    if cuts == "NoCuts"
-        if s1.cost > s2.cost
-            return false
-        end
-    elseif cuts == "SR3"
-        if s1.cost - s2.cost > sum(λvals[s1.cut_flabels .& .~s2.cut_flabels])
-            return false
-        end
+    if !cost_dominates(s1, s2, cuts)
+        return false
     end
     # Time resources comparison
     if settings.use_time_windows
@@ -365,8 +341,7 @@ function add_subpath_to_collection!(
     s1::SubpathLabel,
     vkey1::SUBPATH_VKEY_TYPE,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
 )
     added = true
     switched = false
@@ -376,8 +351,7 @@ function add_subpath_to_collection!(
             if subpath_dominates(
                 s2, s1,
                 settings,
-                cuts, 
-                λvals,
+                cuts,
             )
                 added = false
                 break
@@ -390,8 +364,7 @@ function add_subpath_to_collection!(
         if subpath_dominates(
             s1, s2,
             settings,
-            cuts, 
-            λvals,
+            cuts,
         )
             pop!(collection, vkey2)
         end
@@ -413,9 +386,7 @@ function generate_subpath_labels_from_node(
     starting_node::Int,
     settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
-    cuts::String,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
+    cuts::CutFamily,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -438,7 +409,7 @@ function generate_subpath_labels_from_node(
         starting_node,
         data,
         ;
-        n_cuts = length(λvals),
+        n_cuts = num_cuts(cuts),
         ng_neighborhoods = ng_neighborhoods,
     )
     vkey = get_vkey(s)
@@ -470,8 +441,6 @@ function generate_subpath_labels_from_node(
                 settings,
                 ng_neighborhoods,
                 cuts,
-                λvals,
-                λcust,
             )
             !feasible && continue
 
@@ -482,7 +451,6 @@ function generate_subpath_labels_from_node(
                 new_vkey,
                 settings,
                 cuts,
-                λvals,
             )
 
             if added && next_node in data.N_customers
@@ -502,7 +470,7 @@ function generate_subpath_labels_from_node(
         starting_node,
         data,
         ;
-        n_cuts = length(λvals),
+        n_cuts = num_cuts(cuts),
         ng_neighborhoods = ng_neighborhoods,
     )
     pop!(subpath_labels[starting_node], get_vkey(s))
@@ -517,9 +485,7 @@ function generate_subpath_labels_all(
     modified_costs::Matrix{Float64},
     settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
-    cuts::String,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
+    cuts::CutFamily,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -548,8 +514,6 @@ function generate_subpath_labels_all(
             settings,
             ng_neighborhoods,
             cuts,
-            λvals,
-            λcust,
             ;
             pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
@@ -604,13 +568,21 @@ function check_path_ngroute(
     end
 end
 
-function update_path_cut_labels_SR3!(
+"""
+    update_cut_labels!(new_path::PPathLabel, s::SubpathLabel, cuts)
+
+Update the cut state and reduced cost of path label `new_path` when subpath
+`s` is appended to it.
+"""
+update_cut_labels!(new_path::PPathLabel, s::SubpathLabel, ::NoCuts) = nothing
+
+function update_cut_labels!(
     new_path::PPathLabel,
     s::SubpathLabel,
-    λvals::Vector{Float64},
+    cuts::SR3Cuts,
 )
     # Update reduced cost
-    new_path.cost -= sum(λvals[new_path.cut_flabels .& s.cut_flabels])
+    new_path.cost -= sum(cuts.vals[new_path.cut_flabels .& s.cut_flabels])
     # Update cut labels
     new_path.cut_flabels .⊻= s.cut_flabels
     return
@@ -624,8 +596,7 @@ function compute_new_path(
     next_node::Int,
     s::SubpathLabel,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64}
+    cuts::CutFamily,
 )
     # @debug "Computing new path with: path = $current_path, subpath = $s"
 
@@ -783,9 +754,7 @@ function compute_new_path(
     new_path.ng_fset = new_path_ng_fset
 
     # Cuts
-    if cuts == "SR3"
-        update_path_cut_labels_SR3!(new_path, s, λvals)
-    end
+    update_cut_labels!(new_path, s, cuts)
 
     return (true, new_path)    
 end
@@ -795,19 +764,11 @@ function ppath_dominates(
     p1::PPathLabel, 
     p2::PPathLabel,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
 )
     # Reduced cost comparison (depends on cuts)
-    if cuts == "NoCuts"
-        if p1.cost > p2.cost
-            return false
-        end
-    else
-        # cuts == "SR3"
-        if p1.cost - p2.cost > sum(λvals[p1.cut_flabels .& .~p2.cut_flabels])
-            return false
-        end
+    if !cost_dominates(p1, p2, cuts)
+        return false
     end
     
     # Time resources comparison (time and charge)
@@ -852,8 +813,7 @@ function add_ppath_to_collection!(
     p1::PPathLabel,
     vkey1::PPATH_VKEY_TYPE,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
 )
     added = true
     switched = false
@@ -864,7 +824,6 @@ function add_ppath_to_collection!(
                 p2, p1,
                 settings,
                 cuts,
-                λvals,
             )
                 added = false
                 break
@@ -877,8 +836,7 @@ function add_ppath_to_collection!(
         if ppath_dominates(
             p1, p2,
             settings,
-            cuts, 
-            λvals,
+            cuts,
         )
             pop!(collection, vkey2)
         end
@@ -909,8 +867,7 @@ function generate_path_labels_from_node(
     },
     starting_node::Int,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -933,7 +890,7 @@ function generate_path_labels_from_node(
         starting_node,
         data,
         ;
-        n_cuts = length(λvals),
+        n_cuts = num_cuts(cuts),
     )
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
@@ -964,7 +921,6 @@ function generate_path_labels_from_node(
                     s,
                     settings,
                     cuts,
-                    λvals
                 )
                 !feasible && continue
                 
@@ -976,7 +932,6 @@ function generate_path_labels_from_node(
                     new_vkey,
                     settings,
                     cuts,
-                    λvals,
                 )
                 if added && next_node in data.N_charging
                     add_state_to_unexplored_states!(unexplored_states, new_vkey)
@@ -1004,8 +959,7 @@ function generate_path_labels_all(
         }
     },
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -1033,7 +987,6 @@ function generate_path_labels_all(
             starting_node,
             settings,
             cuts,
-            λvals,
             ;
             pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
@@ -1223,14 +1176,7 @@ function solve_pricing_problem(
 
     start_time = time()
 
-    if length(λ) == 0
-        cuts = "NoCuts"
-        λvals = Float64[]
-        λcust = falses(length(λ), data.n_nodes)
-    else
-        cuts = "SR3"
-        λvals, λcust = prepare_lambda(λ, data.n_nodes)
-    end
+    cuts = prepare_cuts(λ, data.n_nodes)
 
     (timed_out, subpath_labels_time, subpath_labels) = generate_subpath_labels_all(
         data,
@@ -1239,8 +1185,6 @@ function solve_pricing_problem(
         settings,
         ng_neighborhoods,
         cuts,
-        λvals,
-        λcust,
         ;
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
@@ -1265,7 +1209,6 @@ function solve_pricing_problem(
         subpath_labels,
         settings,
         cuts,
-        λvals,
         ;
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
