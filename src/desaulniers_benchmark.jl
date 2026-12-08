@@ -675,7 +675,8 @@ function get_paths_from_negative_path_labels(
     return generated_paths
 end
 
-function subproblem_iteration_benchmark(
+function solve_pricing_problem(
+    ::Monodirectional,
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
@@ -688,7 +689,7 @@ function subproblem_iteration_benchmark(
 )
 
     if settings.use_nonlinear_charging
-        error("Nonlinear charging not yet supported in benchmark method.")
+        error("Monodirectional labeling with nonlinear charging (Nafstad et al. 2025) is not implemented yet.")
     end
 
     start_time = time()
@@ -730,17 +731,14 @@ function subproblem_iteration_benchmark(
     )
     path_labels_time = round(path_labels_time, digits=3)
     if timed_out
-        return (
-            # timed_out
-            true, 
-            # generated_paths
+        return PricingResult(
+            true, # timed_out
             Dict{
                 Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
-                Vector{Path},
+                Vector{Tuple{Float64, Path}},
             }(),
-            # negative_path_labels_count
-            0,
-            # path_labels_time
+            0, # n_negative_path_labels
+            0.0, # subpath_labels_time
             path_labels_time,
         )
     end
@@ -753,10 +751,11 @@ function subproblem_iteration_benchmark(
         negative_path_labels,
     )
 
-    return (
+    return PricingResult(
         false, # timed_out
         generated_paths, 
         negative_path_labels_count, 
+        0.0, # subpath_labels_time
         path_labels_time,
     )
 end

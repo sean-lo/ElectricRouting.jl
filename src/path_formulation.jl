@@ -452,8 +452,8 @@ function path_formulation_column_generation_find_nondominated_paths(
     time_limit::Float64 = Inf,
 )
     """
-    For a given iteration, run either the "ours" or "benchmark" algorithm 
-    to find nondominated paths with negative reduced cost.
+    For a given iteration, run the pricing method in `options` to find
+    nondominated paths with negative reduced cost.
     """
 
     start_time = time()
@@ -481,28 +481,21 @@ function path_formulation_column_generation_find_nondominated_paths(
     for k in prune_graph_outdegree_sequence
         pruned_graph = prune_graph(graph, modified_costs; k = k)
 
-        if options.method == "ours"
-            (timed_out, generated_paths, generated_paths_count, subpath_labels_time, path_labels_time) = subproblem_iteration_ours(
-                data, pruned_graph, settings,
-                modified_costs,
-                CGLP_results["λ"], 
-                ;
-                pricing_exploration_method = options.pricing_exploration_method,
-                ng_neighborhoods = ng_neighborhoods,
-                time_limit = time_limit - (time() - start_time),
-            )
-        elseif options.method == "benchmark"
-            subpath_labels_time = 0.0
-            (timed_out, generated_paths, generated_paths_count, path_labels_time) = subproblem_iteration_benchmark(
-                data, pruned_graph, settings,
-                modified_costs,
-                CGLP_results["λ"], 
-                ;
-                pricing_exploration_method = options.pricing_exploration_method,
-                ng_neighborhoods = ng_neighborhoods,
-                time_limit = time_limit - (time() - start_time),
-            )
-        end
+        result = solve_pricing_problem(
+            options.pricing_method,
+            data, pruned_graph, settings,
+            modified_costs,
+            CGLP_results["λ"], 
+            ;
+            pricing_exploration_method = options.pricing_exploration_method,
+            ng_neighborhoods = ng_neighborhoods,
+            time_limit = time_limit - (time() - start_time),
+        )
+        timed_out = result.timed_out
+        generated_paths = result.paths
+        generated_paths_count = result.n_negative_path_labels
+        subpath_labels_time = result.subpath_labels_time
+        path_labels_time = result.path_labels_time
         subpath_labels_total_time += subpath_labels_time
         path_labels_total_time += path_labels_time
         add_message!(
@@ -531,28 +524,21 @@ function path_formulation_column_generation_find_nondominated_paths(
     end
 
     if !found_paths_with_pruned_graph
-        if options.method == "ours"
-            (timed_out, generated_paths, generated_paths_count, subpath_labels_time, path_labels_time) = subproblem_iteration_ours(
-                data, graph, settings,
-                modified_costs,
-                CGLP_results["λ"], 
-                ;
-                pricing_exploration_method = options.pricing_exploration_method,
-                ng_neighborhoods = ng_neighborhoods,
-                time_limit = time_limit - (time() - start_time),
-            )
-        elseif options.method == "benchmark"
-            subpath_labels_time = 0.0
-            (timed_out, generated_paths, generated_paths_count, path_labels_time) = subproblem_iteration_benchmark(
-                data, graph, settings,
-                modified_costs,
-                CGLP_results["λ"], 
-                ;
-                pricing_exploration_method = options.pricing_exploration_method,
-                ng_neighborhoods = ng_neighborhoods,
-                time_limit = time_limit - (time() - start_time),
-            )
-        end
+        result = solve_pricing_problem(
+            options.pricing_method,
+            data, graph, settings,
+            modified_costs,
+            CGLP_results["λ"], 
+            ;
+            pricing_exploration_method = options.pricing_exploration_method,
+            ng_neighborhoods = ng_neighborhoods,
+            time_limit = time_limit - (time() - start_time),
+        )
+        timed_out = result.timed_out
+        generated_paths = result.paths
+        generated_paths_count = result.n_negative_path_labels
+        subpath_labels_time = result.subpath_labels_time
+        path_labels_time = result.path_labels_time
         subpath_labels_total_time += subpath_labels_time
         path_labels_total_time += path_labels_time
         add_message!(
@@ -1230,6 +1216,12 @@ function add_lmSR3_constraints_to_path_model!(
 end
 
 
+function parse_pricing_method(method::String)
+    method == "ours" && return SubpathStitching()
+    method == "benchmark" && return Monodirectional()
+    throw(ArgumentError("Unknown method \"$method\": expected \"ours\" or \"benchmark\"."))
+end
+
 function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     data::EVRPData, 
     graph::EVRPGraph,
@@ -1269,7 +1261,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         charging_function = charging_function,
     )
     options = CGOptions(
-        method = method,
+        pricing_method = parse_pricing_method(method),
         pricing_exploration_method = pricing_exploration_method,
         use_pruned_graph = use_pruned_graph,
         prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,

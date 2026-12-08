@@ -228,6 +228,43 @@ Base.@kwdef struct ProblemSettings{F}
 end
 
 """
+    PricingMethod
+
+How the pricing problem builds paths: `SubpathStitching()` (ours),
+`Monodirectional()` or `Bidirectional()` path-based labeling. Together with the
+charging model in `ProblemSettings` it determines the algorithm: path-based
+labeling follows Desaulniers et al. (2016) for linear charging and Nafstad,
+Desaulniers & Stålhane (2025) for nonlinear charging.
+"""
+abstract type PricingMethod end
+struct SubpathStitching <: PricingMethod end
+struct Monodirectional <: PricingMethod end
+struct Bidirectional <: PricingMethod end
+
+"""
+    PricingResult
+
+Output of one call to `solve_pricing_problem`: whether it timed out, the
+generated paths with negative reduced cost (keyed by their start and end
+states), the number of negative-reduced-cost path labels, and the time spent
+generating subpath labels (0 for path-based labeling) and path labels.
+"""
+struct PricingResult
+    timed_out::Bool
+    paths::Dict{
+        Tuple{NTuple{3, Int}, NTuple{3, Int}},
+        Vector{Tuple{Float64, Path}},
+    }
+    n_negative_path_labels::Int
+    subpath_labels_time::Float64
+    path_labels_time::Float64
+end
+
+function solve_pricing_problem(::Bidirectional, args...; kwargs...)
+    error("Bidirectional labeling is not implemented yet.")
+end
+
+"""
     CGOptions(; kwargs...)
 
 Algorithm settings for column generation: pricing method and exploration
@@ -235,7 +272,7 @@ order, heuristic pricing on pruned graphs, adaptive ng-routes, subset-row
 cuts, logging and the iteration limit.
 """
 Base.@kwdef struct CGOptions
-    method::String = "ours"
+    pricing_method::PricingMethod = SubpathStitching()
     pricing_exploration_method::String = "bestfirst"
     use_pruned_graph::Bool = false
     prune_graph_outdegree_sequence::Vector{Int} = [3, 8]

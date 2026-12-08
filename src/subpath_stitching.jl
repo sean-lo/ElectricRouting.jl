@@ -1280,7 +1280,8 @@ function get_paths_from_negative_path_labels(
     return generated_paths
 end
 
-function subproblem_iteration_ours(
+function solve_pricing_problem(
+    ::SubpathStitching,
     data::EVRPData, 
     graph::EVRPGraph,
     settings::ProblemSettings,
@@ -1331,20 +1332,15 @@ function subproblem_iteration_ours(
     )
     subpath_labels_time = round(subpath_labels_time, digits=3)
     if timed_out
-        return (
-            # timed_out
-            true,
-            # generated_paths
+        return PricingResult(
+            true, # timed_out
             Dict{
                 Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
-                Vector{Path},
+                Vector{Tuple{Float64, Path}},
             }(),
-            # negative_path_labels_count 
-            0,
-            # subpath_labels_time
+            0, # n_negative_path_labels
             subpath_labels_time,
-            # path_labels_time
-            0.0,
+            0.0, # path_labels_time
         )
     end
 
@@ -1361,19 +1357,14 @@ function subproblem_iteration_ours(
     )
     path_labels_time = round(path_labels_time, digits=3)
     if timed_out
-        return (
-            # timed_out
-            true,
-            # generated_paths
+        return PricingResult(
+            true, # timed_out
             Dict{
                 Tuple{NTuple{3, Int}, NTuple{3, Int}}, 
-                Vector{Path},
+                Vector{Tuple{Float64, Path}},
             }(),
-            # negative_path_labels_count 
-            0,
-            # subpath_labels_time
+            0, # n_negative_path_labels
             subpath_labels_time,
-            # path_labels_time
             path_labels_time,
         )
     end
@@ -1386,7 +1377,7 @@ function subproblem_iteration_ours(
         negative_path_labels,
         subpath_labels,
     )
-    return (
+    return PricingResult(
         false, # timed_out
         generated_paths,
         negative_path_labels_count,
