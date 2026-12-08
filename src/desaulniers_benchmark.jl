@@ -97,21 +97,6 @@ function update_path_cut_labels_SR3!(
     return
 end
 
-function update_path_cut_labels_LmSR3!(
-    new_path::BPathLabel,
-    next_node::Int,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
-    λmemory::BitMatrix,
-)
-    ## IMPORTANT: update cost before flabels
-    ## since flabels affect cost
-    lmSR3_update_cost!(new_path, next_node, λvals, λcust, λmemory)
-    lmSR3_update_cut_flabels!(new_path, next_node, λcust, λmemory)
-    return
-end
-
-
 function compute_new_bpath(
     current_path::BPathLabel,
     data::EVRPData,
@@ -124,7 +109,6 @@ function compute_new_bpath(
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
-    λmemory::BitMatrix,
 )
     @debug "Computing new path from nodes: $(current_path.nodes) to next_node: $next_node"
 
@@ -272,9 +256,6 @@ function compute_new_bpath(
     if cuts == "SR3"
         update_path_cut_labels_SR3!(new_path, next_node, λvals, λcust)
         @debug "  new_path.cut_flabels: $(new_path.cut_flabels)"
-    elseif cuts == "LmSR3"
-        update_path_cut_labels_LmSR3!(new_path, next_node, λvals, λcust, λmemory)
-        @debug "  new_path.cut_flabels: $(new_path.cut_flabels)"
     end
 
     return (true, new_path)
@@ -292,7 +273,7 @@ function bpath_dominates(
             return false
         end
     else
-        # cuts in ["SR3", "LmSR3"]
+        # cuts == "SR3"
         if p1.cost - p2.cost > sum(λvals[p1.cut_flabels .& .~p2.cut_flabels])
             return false
         end
@@ -387,7 +368,6 @@ function generate_path_labels_from_node(
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
-    λmemory::BitMatrix,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -442,7 +422,6 @@ function generate_path_labels_from_node(
                 cuts,
                 λvals,
                 λcust,
-                λmemory,
             )
             !feasible && continue
 
@@ -474,7 +453,6 @@ function generate_path_labels_all(
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
-    λmemory::BitMatrix,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -505,7 +483,6 @@ function generate_path_labels_all(
             cuts,
             λvals,
             λcust,
-            λmemory,
             ;
             pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
@@ -675,7 +652,7 @@ function solve_pricing_problem(
     graph::EVRPGraph,
     settings::ProblemSettings,
     modified_costs::Matrix{Float64},
-    λ::Dict{<:Any, Float64},
+    λ::Dict{NTuple{3, Int}, Float64},
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     ng_neighborhoods::BitMatrix,
@@ -690,23 +667,11 @@ function solve_pricing_problem(
 
     if length(λ) == 0
         cuts = "NoCuts"
-    elseif keytype(λ) == NTuple{3, Int}
-        cuts = "SR3"
-    elseif keytype(λ) == Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}
-        cuts = "LmSR3"
-    else
-        error("Unrecognized key type for λ: $(keytype(λ))")
-    end
-
-    if cuts == "NoCuts"
         λvals = Float64[]
         λcust = falses(length(λ), data.n_nodes)
-        λmemory = falses(length(λ), data.n_nodes)
-    elseif cuts == "SR3"
+    else
+        cuts = "SR3"
         λvals, λcust = prepare_lambda(λ, data.n_nodes)
-        λmemory = falses(length(λ), data.n_nodes)
-    elseif cuts == "LmSR3"
-        λvals, λcust, λmemory = prepare_lambda(λ, data.n_nodes)
     end
 
     (timed_out, path_labels_time, path_labels) = generate_path_labels_all(
@@ -718,7 +683,6 @@ function solve_pricing_problem(
         cuts,
         λvals,
         λcust,
-        λmemory,
         ;
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),

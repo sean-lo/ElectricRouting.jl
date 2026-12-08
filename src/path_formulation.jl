@@ -239,29 +239,6 @@ function check_path_in_SR3_constraint(
     return Int(floor(sum(path.served[collect(S)]) / 2))
 end
 
-function compute_path_coefficient_in_lmSRnk_constraint(
-    path::Path,
-    S::Tuple{Vararg{Int}},
-    M::Tuple{Vararg{Int}},
-    k::Int,
-)
-    nodes = get_nodes(path)
-    coeff = 0
-    state = 0
-    for node in nodes
-        if !(node in M)
-            state = 0
-        elseif node in S
-            state += 1
-            if state ≥ k
-                coeff += 1
-                state -= k
-            end
-        end
-    end
-    return coeff
-end
-
 function add_paths_to_path_model!(
     model::Model,
     z::Dict{
@@ -291,11 +268,11 @@ function add_paths_to_path_model!(
         Vector{Tuple{Float64, Path}},
     },
     SR3_constraints::Dict{
-        T, 
+        NTuple{3, Int}, 
         ConstraintRef, 
     },
     data::EVRPData,
-) where {T}
+)
     mp_constraint_start_time = time()
     for state_pair in keys(generated_paths)
         if !(state_pair in keys(some_paths))
@@ -348,19 +325,10 @@ function add_paths_to_path_model!(
             # 7: modify objective
             set_objective_coefficient(model, z[state_pair, count], path_costs[state_pair][count])
             # 8: add variable to violated SR3 constraints (if applicable)
-            if keytype(SR3_constraints) == NTuple{3, Int}
-                for (SR3_key, SR3_con) in pairs(SR3_constraints)
-                    val = check_path_in_SR3_constraint(p_new, SR3_key)
-                    if val > 0
-                        set_normalized_coefficient(SR3_con, z[state_pair,count], val)
-                    end
-                end
-            elseif keytype(SR3_constraints) == Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}
-                for ((S, M), SR3_con) in pairs(SR3_constraints)
-                    val = compute_path_coefficient_in_lmSRnk_constraint(p_new, S, M, 2)
-                    if val > 0
-                        set_normalized_coefficient(SR3_con, z[state_pair,count], val)
-                    end
+            for (SR3_key, SR3_con) in pairs(SR3_constraints)
+                val = check_path_in_SR3_constraint(p_new, SR3_key)
+                if val > 0
+                    set_normalized_coefficient(SR3_con, z[state_pair,count], val)
                 end
             end
         end
@@ -382,7 +350,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
         VariableRef,
     },
     SR3_constraints::Dict{
-        T,
+        NTuple{3, Int},
         ConstraintRef,
     },
     data::EVRPData,
@@ -392,7 +360,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     },
     ;
     verbose::Bool = true,
-) where {T}
+)
     mp_solution_start_time = time()
     @suppress optimize!(model)
     mp_solution_end_time = time()
@@ -419,7 +387,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
         "κ" => Dict(zip(data.N_depots, dual.(model[:κ]).data)),
         "μ" => Dict(zip(data.N_depots, dual.(model[:μ]).data)),
         "ν" => dual.(model[:ν]).data,
-        "λ" => Dict{keytype(SR3_constraints), Float64}(
+        "λ" => Dict{NTuple{3, Int}, Float64}(
             S => dual(SR3_constraints[S])
             for S in keys(SR3_constraints)
         ),
@@ -578,7 +546,7 @@ function path_formulation_column_generation!(
         VariableRef,
     },
     SR3_constraints::Dict{
-        T,
+        NTuple{3, Int},
         ConstraintRef,
     },
     data::EVRPData,
@@ -608,7 +576,7 @@ function path_formulation_column_generation!(
     ;
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
-) where {T}
+)
 
     start_time = time()
     counter = 0
@@ -622,7 +590,7 @@ function path_formulation_column_generation!(
     CG_params["κ"] = Dict{Int, Float64}[]
     CG_params["μ"] = Dict{Int, Float64}[]
     CG_params["ν"] = Vector{Float64}[]
-    CG_params["λ"] = Dict{keytype(SR3_constraints), Float64}[]
+    CG_params["λ"] = Dict{NTuple{3, Int}, Float64}[]
     CG_params["lp_relaxation_solution_time_taken"] = Float64[]
     CG_params["sp_base_time_taken"] = Float64[]
     CG_params["sp_full_time_taken"] = Float64[]
@@ -1046,33 +1014,6 @@ function enumerate_violated_path_SRnk_inequalities(
     return S_list
 end
 
-function compute_memory_set_of_lmSRnk_inequality(
-    paths::Vector{Tuple{Float64, Path}},
-    S::Tuple{Vararg{Int}},
-    k::Int,
-)
-    M = Set(S)
-    for (_, p) in paths
-        M_add = Set{Int}()
-        state = 0
-        nodes = get_nodes(p)
-        for node in nodes
-            if node in S
-                state += 1
-                if state ≥ k
-                    union!(M, M_add)
-                    M_add = Set{Int}()
-                    state -= k
-                end
-            elseif state > 0
-                union!(M_add, node)
-            end
-        end
-    end
-    return Tuple{Vararg{Int}}(sort(collect(M)))
-end
-
-
 function add_SR3_constraints_to_path_model!(
     model::Model, 
     z::Dict{
@@ -1106,115 +1047,6 @@ function add_SR3_constraints_to_path_model!(
         )
     end
 end
-
-function update_lmSR3_constraint_list!(
-    lmSR3_list::Vector{Tuple{Float64, NTuple{3, Int}, T}},
-    implemented_lmSR3_list::Vector{Tuple{Float64, NTuple{3, Int}, T}},
-) where {T <: Tuple{Vararg{Int}}}
-    lmSR3_list_todelete = Tuple{Float64, NTuple{3, Int}, Tuple{Vararg{Int}}}[]
-    lmSR3_list_toadd = Tuple{Float64, NTuple{3, Int}, Tuple{Vararg{Int}}}[]
-    for item in implemented_lmSR3_list
-        S, M = item[2], item[3]
-        big_M = collect(M)
-        lmSR3_list_todeleteinds = Int[]
-        for (i, item_) in enumerate(lmSR3_list)
-            S_, M_ = item_[2], item_[3]
-            if S == S_
-                append!(big_M, collect(M_))
-                push!(lmSR3_list_todeleteinds, i)
-                push!(lmSR3_list_todelete, item_)
-            end
-        end
-        deleteat!(lmSR3_list, lmSR3_list_todeleteinds)
-        big_M = Tuple(sort(unique(big_M)))
-        push!(lmSR3_list_toadd, (item[1], S, big_M))
-    end
-    append!(lmSR3_list, lmSR3_list_toadd)
-    return lmSR3_list_todelete, lmSR3_list_toadd
-end
-
-function add_lmSR3_constraints_to_path_model!(
-    model::Model, 
-    z::Dict{
-        Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
-            Int,
-        },
-        VariableRef,
-    },
-    some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
-        Vector{Path},
-    },
-    lmSR3_constraints::Dict{
-        Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}},
-        ConstraintRef,
-    }, 
-    lmSR3_list_todelete::Vector{
-        Tuple{Float64, NTuple{3, Int}, T}
-    }, 
-    lmSR3_list_toadd::Vector{
-        Tuple{Float64, NTuple{3, Int}, T}
-    }, 
-) where {T <: Tuple{Vararg{Int}}}
-    for item in lmSR3_list_todelete
-        S, M = item[2], item[3]
-        JuMP.delete(model, lmSR3_constraints[(S, M)])
-        pop!(lmSR3_constraints, (S, M))
-    end
-    for item in lmSR3_list_toadd
-        S, M = item[2], item[3]
-        lmSR3_constraints[(S, M)] = @constraint(
-            model,
-            sum(
-                sum(
-                    compute_path_coefficient_in_lmSRnk_constraint(p, S, M, 2) * z[state_pair, p_ind]
-                    for (p_ind, p) in enumerate(some_paths[state_pair])
-                )
-                for state_pair in keys(some_paths)
-            ) ≤ 1
-        )
-    end
-    return
-end
-
-function add_lmSR3_constraints_to_path_model!(
-    model::Model, 
-    z::Dict{
-        Tuple{
-            Tuple{NTuple{3, Int}, NTuple{3, Int}},
-            Int,
-        },
-        VariableRef,
-    },
-    some_paths::Dict{
-        Tuple{NTuple{3, Int}, NTuple{3, Int}},
-        Vector{Path},
-    },
-    lmSR3_constraints::Dict{
-        Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}},
-        ConstraintRef,
-    }, 
-    lmSR3_list_toadd::Vector{
-        Tuple{Float64, NTuple{3, Int}, T}
-    }, 
-) where {T <: Tuple{Vararg{Int}}}
-    for item in lmSR3_list_toadd
-        S, M = item[2], item[3]
-        lmSR3_constraints[(S, M)] = @constraint(
-            model,
-            sum(
-                sum(
-                    compute_path_coefficient_in_lmSRnk_constraint(p, S, M, 2) * z[state_pair, p_ind]
-                    for (p_ind, p) in enumerate(some_paths[state_pair])
-                )
-                for state_pair in keys(some_paths)
-            ) ≤ 1
-        )
-    end
-    return
-end
-
 
 function parse_pricing_method(method::String)
     method == "ours" && return SubpathStitching()
@@ -1252,7 +1084,6 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     ),
     use_adaptive_ngroute::Bool = true,
     use_SR3_cuts::Bool = true,
-    use_lmSR3_cuts::Bool = true,
     max_SR3_cuts::Int = 5, 
     randomize_cuts::Bool = false,
     verbose::Bool = true,
@@ -1273,7 +1104,6 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
         use_adaptive_ngroute = use_adaptive_ngroute,
         use_SR3_cuts = use_SR3_cuts,
-        use_lmSR3_cuts = use_lmSR3_cuts,
         max_SR3_cuts = max_SR3_cuts,
         randomize_cuts = randomize_cuts,
         verbose = verbose,
@@ -1332,11 +1162,9 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             @sprintf(
                 """
                 use_SR3_cuts?:                  %s
-                    use_lmSR3_cuts?:            %s
                     max_SR3_cuts:               %3d
                 """,
                 use_SR3_cuts,
-                use_lmSR3_cuts,
                 max_SR3_cuts,
             )
         )
@@ -1384,16 +1212,8 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     local CGIP_results
     local converged = false
 
-    if use_lmSR3_cuts
-        SR3_constraints = Dict{
-            Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}},
-            ConstraintRef,
-        }()
-        SR3_list = Tuple{Float64, NTuple{3, Int}, Tuple{Vararg{Int}}}[]
-    else
-        SR3_constraints = Dict{NTuple{3, Int}, ConstraintRef}()
-        SR3_list = Tuple{Float64, NTuple{3, Int}}[]
-    end
+    SR3_constraints = Dict{NTuple{3, Int}, ConstraintRef}()
+    SR3_list = Tuple{Float64, NTuple{3, Int}}[]
     CGLP_all_results = Dict[]
     CGIP_all_results = Dict[]
     all_params = Dict[]
@@ -1533,47 +1353,20 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             add_message!(printlist, "Sampled SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
             
             if length(implemented_SR3_list) != 0
-                if use_lmSR3_cuts
-                    implemented_SR3_list = Tuple{Float64, Tuple{Int64, Int64, Int64}, Tuple{Vararg{Int64}}}[
-                        (val, S, compute_memory_set_of_lmSRnk_inequality(CGLP_results["paths"], S, 2))
-                        for (val, S) in implemented_SR3_list
-                    ]
-                    SR3_list_todelete, SR3_list_toadd = update_lmSR3_constraint_list!(
-                        SR3_list, implemented_SR3_list,
-                    )
-                    add_lmSR3_constraints_to_path_model!(
-                        model, z, some_paths, 
-                        SR3_constraints, SR3_list_todelete, SR3_list_toadd,
-                    )
-                    # append!(SR3_list, implemented_SR3_list)
-                    # add_lmSR3_constraints_to_path_model!(
-                    #     model, z, some_paths, 
-                    #     SR3_constraints, implemented_SR3_list,
-                    # )
-                    iteration_params["method"] = "use_lmSR3_cuts"
-                    iteration_params["implemented_SR3_cuts_count"] = length(implemented_SR3_list)
-                    continue_flag = true
-                    add_message!(printlist, "Imposed lm-SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
-                    for (val, S, M) in implemented_SR3_list
-                        add_message!(printlist, "$S, $M: $val\n", verbose)
-                    end
-                    add_message!(printlist, "\n", verbose)
-                else
-                    append!(SR3_list, implemented_SR3_list)
-                    # Add violated inequalities to master problem
-                    add_SR3_constraints_to_path_model!(
-                        model, z, some_paths, 
-                        SR3_constraints, implemented_SR3_list, 
-                    )
-                    iteration_params["method"] = "use_SR3_cuts"
-                    iteration_params["implemented_SR3_cuts_count"] = length(implemented_SR3_list)
-                    continue_flag = true
-                    add_message!(printlist, "Imposed SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
-                    for (val, S) in implemented_SR3_list
-                        add_message!(printlist, "$S: $val\n", verbose)
-                    end
-                    add_message!(printlist, "\n", verbose)
+                append!(SR3_list, implemented_SR3_list)
+                # Add violated inequalities to master problem
+                add_SR3_constraints_to_path_model!(
+                    model, z, some_paths, 
+                    SR3_constraints, implemented_SR3_list, 
+                )
+                iteration_params["method"] = "use_SR3_cuts"
+                iteration_params["implemented_SR3_cuts_count"] = length(implemented_SR3_list)
+                continue_flag = true
+                add_message!(printlist, "Imposed SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
+                for (val, S) in implemented_SR3_list
+                    add_message!(printlist, "$S: $val\n", verbose)
                 end
+                add_message!(printlist, "\n", verbose)
             end
         end
 

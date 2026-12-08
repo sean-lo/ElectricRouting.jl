@@ -39,8 +39,7 @@ Important arguments:
     - `ng_neighborhoods::BitMatrix`: the *ng*-neighborhoods at each node: `ng_neighborhoods[i, j] = 1` iff node `i` is in the *ng*-neighborhood of node `j`. Defaults to `compute_ngroute_neighborhoods(graph, ngroute_neighborhood_size, ngroute_neighborhood_charging_size)`.
     - `use_adaptive_ngroute::Bool = true`: whether to adaptively grow *ng*-relaxations according to [Martinelli et al (2014)](https://www.sciencedirect.com/science/article/abs/pii/S0377221714004123)
 - Cutting planes
-    - `use_SR3_cuts::Bool = true`: whether to use subset-row inequalities (includes *lm*-SRIs), first introduced in [Jepsen et al (2008)](https://pubsonline.informs.org/doi/10.1287/opre.1070.0449)
-    - `use_lmSR3_cuts::Bool = true`: whether to use *lm*-SRIs instead of SRIs, according to [Pecin et al (2017)](https://link.springer.com/article/10.1007/s12532-016-0108-8)
+    - `use_SR3_cuts::Bool = true`: whether to use subset-row inequalities, first introduced in [Jepsen et al (2008)](https://pubsonline.informs.org/doi/10.1287/opre.1070.0449)
     - `max_SR3_cuts::Int = 5`: how many cuts to add after each cut separation procedure; recommended to be a small number since cuts increase the pricing problem complexity
     - `randomize_cuts::Bool = false`: if `true`, selects which cuts to add in a random manner (weighted by violation of incumbent solution); if `false`, adds cuts greedily according to violation.
 - `verbose::Bool = true`: whether to print output as the algorithm progresses

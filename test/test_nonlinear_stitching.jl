@@ -55,7 +55,6 @@ s = SubpathLabel(
     falses(data.n_nodes),           # ng_residue
     falses(0),                      # cut_flabels
     falses(0),                      # cut_blabels
-    falses(0),                      # cut_mlabels
 )
 
 @testset "compute_new_path, nonlinear charging" begin

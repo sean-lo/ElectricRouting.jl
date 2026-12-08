@@ -288,7 +288,6 @@ Base.@kwdef struct CGOptions
     prune_graph_outdegree_sequence::Vector{Int} = [3, 8]
     use_adaptive_ngroute::Bool = true
     use_SR3_cuts::Bool = true
-    use_lmSR3_cuts::Bool = true
     max_SR3_cuts::Int = 5
     randomize_cuts::Bool = false
     verbose::Bool = true
@@ -449,33 +448,6 @@ function compute_path_modified_cost(
     )
     verbose && @printf("SR3 costs: \t\t%11.3f\n", SR3_costs)
     reduced_cost += SR3_costs
-
-    verbose && @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
-
-    return reduced_cost
-end
-
-function compute_path_modified_cost(
-    data::EVRPData,
-    p::Path,
-    κ::Dict{Int, Float64},
-    μ::Dict{Int, Float64},
-    ν::Vector{Float64}, 
-    λ::Dict{Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}, Float64},
-    ;
-    verbose = false,
-)
-    reduced_cost = 0.0
-    for s in p.subpaths
-        reduced_cost += compute_subpath_modified_cost(data, s, κ, μ, ν, verbose = verbose)
-    end
-    lmSR3_costs = sum(
-        [val * compute_path_coefficient_in_lmSRnk_constraint(p, S, M, 2)
-        for ((S, M), val) in pairs(λ)],
-        init=0.0,
-    )
-    verbose && @printf("lm-SR3 costs: \t%11.3f\n", lmSR3_costs)
-    reduced_cost += lmSR3_costs
 
     verbose && @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
 
@@ -1335,50 +1307,6 @@ function SR3_update_cut_flabels!(
     return
 end
 
-function lmSR3_update_cost!(
-    l::Label,
-    next_node::Int,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
-    λmemory::BitMatrix,
-)
-    l.cost -= sum(λvals[(
-        l.cut_flabels
-        .& λmemory[:, next_node]
-        .& λcust[:, next_node]
-    )])
-    return
-end
-
-function lmSR3_update_cut_flabels!(
-    l::Label,
-    next_node::Int,
-    λcust::BitMatrix,
-    λmemory::BitMatrix,
-)
-    l.cut_flabels .&= λmemory[:, next_node]
-    l.cut_flabels .⊻= λcust[:, next_node]
-    return
-end
-
-function lmSR3_update_cut_blabels!(
-    l::Label,
-    next_node::Int,
-    λcust::BitMatrix,
-)
-    l.cut_blabels .⊻= (l.cut_mlabels .& λcust[:, next_node])
-    return
-end
-
-function lmSR3_update_cut_mlabels!(
-    l::Label,
-    next_node::Int,
-    λmemory::BitMatrix,
-)
-    l.cut_mlabels .&= λmemory[:, next_node]
-    return
-end
-
 function compute_arc_modified_costs(
     data::EVRPData,
     κ::Dict{Int, Float64},
@@ -1408,23 +1336,7 @@ function prepare_lambda(
     for (i, k) in enumerate(keys(λ))
         λcust[i, collect(k)] .= true
     end
-    λmemory = falses(length(λ))
     return λvals, λcust
-end
-
-function prepare_lambda(
-    λ::Dict{Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}, Float64},
-    n_nodes::Int,
-)
-    λvals = collect(values(λ))
-    λcust = falses(length(λ), n_nodes)
-    λmemory = falses(length(λ), n_nodes)
-    for (i, k) in enumerate(keys(λ))
-        (S, M) = k
-        λcust[i, collect(S)] .= true
-        λmemory[i, collect(M)] .= true
-    end
-    return λvals, λcust, λmemory
 end
 
 function bitvector_dominates(
@@ -1458,28 +1370,6 @@ function dominates(
         && all(dominates(v1, v2) for (v1, v2) in zip(k1[3:end], k2[3:end]))
     )
 end
-
-function dominates_lmSR3_01(
-    k1::T, 
-    k2::T, 
-    λvals::Vector{Float64}, 
-) where {T <: Tuple{Float64, BitVector, BitVector, BitVector, Vararg{Any}}}
-    return (
-        (
-            k1[1] 
-            - sum(λvals[.~k1[4] .& .~k2[4] .& k1[2]   .& .~k2[2]])
-            - sum(λvals[.~k1[4] .& .~k2[4] .& k1[3]   .& .~k2[3]])
-            - sum(λvals[k1[4]   .& .~k2[4] .& .~k2[2] .& .~k2[3]])
-            - sum(λvals[k1[4]   .& .~k2[4] .& k1[2]   .& (k2[2] .⊻ k2[3])])
-            - sum(λvals[.~k1[4] .& k2[4]   .& k1[2]   .& k1[3]])
-            - sum(λvals[.~k1[4] .& k2[4]   .& .~k2[2] .& (k1[2] .⊻ k1[3])])
-            - sum(λvals[k1[4]   .& k2[4]   .& k1[2]   .& .~k2[2]])
-        ) ≤ k2[1]
-        && all(dominates(v1, v2) for (v1, v2) in zip(k1[5:end], k2[5:end]))
-    )
-end
-
-
 
 function add_label_to_collection!(
     collection::SortedDict{
@@ -1545,36 +1435,6 @@ function add_label_to_collection_cuts!(
     return added
 end
 
-
-function add_label_to_collection_lmSR3_subpath!(
-    collection::SortedDict{
-        T,
-        L,
-        Base.Order.ForwardOrdering,
-    },
-    k1::T,
-    v1::L,
-    λvals::Vector{Float64},
-    ;
-) where {
-    T <: Tuple{Float64, BitVector, BitVector, BitVector, Vararg{Any}}, 
-    L <: Label,
-}
-    added = true
-    for (k2, v2) in pairs(collection)
-        if dominates_lmSR3_01(k2, k1, λvals)
-            added = false
-            break
-        end
-        if dominates_lmSR3_01(k1, k2, λvals)
-            pop!(collection, k2)
-        end
-    end
-    if added
-        insert!(collection, k1, v1)
-    end
-    return added
-end
 
 new_unexplored_states(::BestFirst, ::Type{T}) where {T <: Tuple} = SortedSet{T}()
 new_unexplored_states(::BreadthFirst, ::Type{T}) where {T <: Tuple} = T[]

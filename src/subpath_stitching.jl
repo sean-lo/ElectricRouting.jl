@@ -13,7 +13,6 @@ Base.@kwdef mutable struct SubpathLabel <: Label
     ng_residue::BitVector
     cut_flabels::BitVector
     cut_blabels::BitVector
-    cut_mlabels::BitVector
 end
 
 Base.copy(s::SubpathLabel) = SubpathLabel(
@@ -31,7 +30,6 @@ Base.copy(s::SubpathLabel) = SubpathLabel(
     copy(s.ng_residue),
     copy(s.cut_flabels),
     copy(s.cut_blabels),
-    copy(s.cut_mlabels),
 )
 
 function Base.show(io::IO, s::SubpathLabel)
@@ -42,7 +40,7 @@ function Base.show(io::IO, s::SubpathLabel)
         charge:     %d
         load:       %d
         ng-route:   %s, %s, %s
-        cuts:       %s, %s, %s
+        cuts:       %s, %s
     )""",
         s.cost, 
         s.nodes, 
@@ -53,7 +51,6 @@ function Base.show(io::IO, s::SubpathLabel)
         findall(x -> x == 1, s.ng_residue),
         findall(x -> x == 1, s.cut_flabels),
         findall(x -> x == 1, s.cut_blabels),
-        findall(x -> x == 1, s.cut_mlabels),
     )
 end
 
@@ -155,7 +152,6 @@ function create_new_subpath_label(
     ;
     n_cuts::Int = 0,
     ng_neighborhoods::BitMatrix = falses(data.n_nodes, data.n_nodes),
-    λmemory::BitMatrix = falses(n_cuts, data.n_nodes),
 )
     # ng-route resources
     # Π: Forward NG-set
@@ -182,7 +178,6 @@ function create_new_subpath_label(
         ng_residue = ng_residue,
         cut_flabels = falses(n_cuts),
         cut_blabels = falses(n_cuts),
-        cut_mlabels = copy(λmemory[:, starting_node]),
     )
 end
 
@@ -215,25 +210,6 @@ function update_subpath_cut_labels_SR3!(
     return
 end
 
-function update_subpath_cut_labels_LmSR3!(
-    new_subpath::SubpathLabel,
-    next_node::Int,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
-    λmemory::BitMatrix,
-)
-    ## IMPORTANT: update cost before flabels
-    ## since flabels affect cost
-    lmSR3_update_cost!(new_subpath, next_node, λvals, λcust, λmemory)
-    # Update cut flabels
-    lmSR3_update_cut_flabels!(new_subpath, next_node, λcust, λmemory)
-    # Update cut blabels
-    lmSR3_update_cut_blabels!(new_subpath, next_node, λcust)
-    # Update cut mlabels
-    lmSR3_update_cut_mlabels!(new_subpath, next_node, λmemory)
-    return
-end
-
 function compute_new_subpath(
     current_subpath::SubpathLabel,
     data::EVRPData,
@@ -246,7 +222,6 @@ function compute_new_subpath(
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
-    λmemory::BitMatrix,
 )
     # customer service
     if current_subpath.ng_fset[next_node]
@@ -324,8 +299,6 @@ function compute_new_subpath(
     # Cuts
     if cuts == "SR3"
         update_subpath_cut_labels_SR3!(new_subpath, next_node, λvals, λcust)
-    elseif cuts == "LmSR3" 
-        update_subpath_cut_labels_LmSR3!(new_subpath, next_node, λvals, λcust, λmemory)
     end
 
     return (true, new_subpath)
@@ -345,18 +318,6 @@ function subpath_dominates(
         end
     elseif cuts == "SR3"
         if s1.cost - s2.cost > sum(λvals[s1.cut_flabels .& .~s2.cut_flabels])
-            return false
-        end
-    elseif cuts == "LmSR3"
-        if s1.cost - s2.cost > (
-              sum(λvals[.~s1.cut_mlabels    .& .~s2.cut_mlabels     .& s1.cut_flabels   .& .~s2.cut_flabels])
-            + sum(λvals[.~s1.cut_mlabels    .& .~s2.cut_mlabels     .& s1.cut_blabels   .& .~s2.cut_blabels])
-            + sum(λvals[s1.cut_mlabels      .& .~s2.cut_mlabels     .& .~s2.cut_flabels .& .~s2.cut_blabels])
-            + sum(λvals[s1.cut_mlabels      .& .~s2.cut_mlabels     .& s1.cut_flabels   .& (s2.cut_flabels .⊻ s2.cut_blabels)])
-            + sum(λvals[.~s1.cut_mlabels    .& s2.cut_mlabels       .& s1.cut_flabels   .& s1.cut_blabels])
-            + sum(λvals[.~s1.cut_mlabels    .& s2.cut_mlabels       .& .~s2.cut_flabels .& (s1.cut_flabels .⊻ s1.cut_blabels)])
-            + sum(λvals[s1.cut_mlabels      .& s2.cut_mlabels       .& s1.cut_flabels   .& .~s2.cut_flabels])
-        )
             return false
         end
     end
@@ -455,7 +416,6 @@ function generate_subpath_labels_from_node(
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
-    λmemory::BitMatrix,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -480,7 +440,6 @@ function generate_subpath_labels_from_node(
         ;
         n_cuts = length(λvals),
         ng_neighborhoods = ng_neighborhoods,
-        λmemory = λmemory,
     )
     vkey = get_vkey(s)
     subpath_labels[starting_node][vkey] = s
@@ -513,7 +472,6 @@ function generate_subpath_labels_from_node(
                 cuts,
                 λvals,
                 λcust,
-                λmemory,
             )
             !feasible && continue
 
@@ -546,7 +504,6 @@ function generate_subpath_labels_from_node(
         ;
         n_cuts = length(λvals),
         ng_neighborhoods = ng_neighborhoods,
-        λmemory = λmemory,
     )
     pop!(subpath_labels[starting_node], get_vkey(s))
 
@@ -563,7 +520,6 @@ function generate_subpath_labels_all(
     cuts::String,
     λvals::Vector{Float64},
     λcust::BitMatrix,
-    λmemory::BitMatrix,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -594,7 +550,6 @@ function generate_subpath_labels_all(
             cuts,
             λvals,
             λcust,
-            λmemory,
             ;
             pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
@@ -657,19 +612,6 @@ function update_path_cut_labels_SR3!(
     # Update reduced cost
     new_path.cost -= sum(λvals[new_path.cut_flabels .& s.cut_flabels])
     # Update cut labels
-    new_path.cut_flabels .⊻= s.cut_flabels
-    return
-end
-
-function update_path_cut_labels_lmSR3!(
-    new_path::PPathLabel,
-    s::SubpathLabel,
-    λvals::Vector{Float64},
-)
-    # Update reduced cost
-    new_path.cost -= sum(λvals[new_path.cut_flabels .& s.cut_blabels])
-    # Update cut labels
-    new_path.cut_flabels .&= s.cut_mlabels
     new_path.cut_flabels .⊻= s.cut_flabels
     return
 end
@@ -843,8 +785,6 @@ function compute_new_path(
     # Cuts
     if cuts == "SR3"
         update_path_cut_labels_SR3!(new_path, s, λvals)
-    elseif cuts == "LmSR3"
-        update_path_cut_labels_lmSR3!(new_path, s, λvals)
     end
 
     return (true, new_path)    
@@ -864,7 +804,7 @@ function ppath_dominates(
             return false
         end
     else
-        # cuts in ["SR3", "LmSR3"]
+        # cuts == "SR3"
         if p1.cost - p2.cost > sum(λvals[p1.cut_flabels .& .~p2.cut_flabels])
             return false
         end
@@ -1274,7 +1214,7 @@ function solve_pricing_problem(
     graph::EVRPGraph,
     settings::ProblemSettings,
     modified_costs::Matrix{Float64},
-    λ::Dict{<:Any, Float64},
+    λ::Dict{NTuple{3, Int}, Float64},
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     ng_neighborhoods::BitMatrix,
@@ -1285,23 +1225,11 @@ function solve_pricing_problem(
 
     if length(λ) == 0
         cuts = "NoCuts"
-    elseif keytype(λ) == NTuple{3, Int}
-        cuts = "SR3"
-    elseif keytype(λ) == Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}
-        cuts = "LmSR3"
-    else
-        error("Unrecognized key type for λ: $(keytype(λ))")
-    end
-
-    if cuts == "NoCuts"
         λvals = Float64[]
         λcust = falses(length(λ), data.n_nodes)
-        λmemory = falses(length(λ), data.n_nodes)
-    elseif cuts == "SR3"
+    else
+        cuts = "SR3"
         λvals, λcust = prepare_lambda(λ, data.n_nodes)
-        λmemory = falses(length(λ), data.n_nodes)
-    elseif cuts == "LmSR3"
-        λvals, λcust, λmemory = prepare_lambda(λ, data.n_nodes)
     end
 
     (timed_out, subpath_labels_time, subpath_labels) = generate_subpath_labels_all(
@@ -1313,7 +1241,6 @@ function solve_pricing_problem(
         cuts,
         λvals,
         λcust,
-        λmemory,
         ;
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),

@@ -51,7 +51,6 @@ const CG_KWARGS = (
     ngroute_neighborhood_charging_size = 0,
     use_adaptive_ngroute = true,
     use_SR3_cuts = true,
-    use_lmSR3_cuts = false,
     time_limit = 600.0,
     verbose = false,
 )
