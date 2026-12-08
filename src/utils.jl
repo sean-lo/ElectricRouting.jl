@@ -200,15 +200,16 @@ end
     EVRPGraph(G, A, min_t, min_q)
 
 The arcs that pricing may use, as a directed graph `G` and as the arc set `A`,
-with lower bounds used for pruning: `min_t[i]` on the time and `min_q[i]` on
-the charge still needed after node `i`. Instance data (costs, times, charge,
-time windows, node sets) lives in `EVRPData`.
+with lower bounds used for pruning (see `compute_return_bounds`): `min_t[i]`
+on the time still needed after node `i` to reach a depot, and `min_q[i]` on
+the charge still needed to reach a depot or charging station. Instance data
+(costs, times, charge, time windows, node sets) lives in `EVRPData`.
 """
 struct EVRPGraph
     G::SimpleDiGraph{Int}
     A::Set{Tuple{Int, Int}}
-    min_t::Vector{Int}
-    min_q::Vector{Int}
+    min_t::Vector{Float64}
+    min_q::Vector{Float64}
 end
 
 """
@@ -963,6 +964,24 @@ function write_instance_evrptw_format(
     return
 end
 
+"""
+    compute_return_bounds(G, data)
+
+Lower bounds used by pricing to prune labels on the arcs of `G`:
+`min_t[i]`, the shortest travel time from node `i` to a depot, and
+`min_q[i]`, the least charge needed from node `i` to reach a depot or
+charging station (where a subpath ends). Computed by Dijkstra on the
+reversed graph, so they hold for asymmetric data and for any arc set. A node
+from which no such node can be reached gets `Inf`, so that labels there are
+pruned.
+"""
+function compute_return_bounds(G::SimpleDiGraph{Int}, data::EVRPData)
+    G_reverse = reverse(G)
+    min_t = dijkstra_shortest_paths(G_reverse, collect(data.N_depots), permutedims(Float64.(data.t))).dists
+    min_q = dijkstra_shortest_paths(G_reverse, collect(data.N_depots_charging), permutedims(Float64.(data.q))).dists
+    return (min_t, min_q)
+end
+
 function generate_graph_from_data(
     data::EVRPData,
     ;
@@ -1018,7 +1037,7 @@ function generate_graph_from_data(
         add_edge!(G, i, j)
     end
 
-    return EVRPGraph(G, A, tc_depot, cc_depot_charging)
+    return EVRPGraph(G, A, compute_return_bounds(G, data)...)
 
 end
 
@@ -1082,10 +1101,8 @@ function prune_graph(
     for (i, j) in A
         add_edge!(G, i, j)
     end
-    t_ds = dijkstra_shortest_paths(G, collect(data.N_depots), data.t)
-    q_ds = dijkstra_shortest_paths(G, collect(data.N_depots_charging), data.q)
 
-    return EVRPGraph(G, A, t_ds.dists, q_ds.dists)
+    return EVRPGraph(G, A, compute_return_bounds(G, data)...)
 end
 
 function generate_time_windows(
