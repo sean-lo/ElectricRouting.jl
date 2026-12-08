@@ -124,7 +124,6 @@ function compute_new_bpath(
     next_node::Int,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -135,17 +134,9 @@ function compute_new_bpath(
     @debug "Computing new path from nodes: $(current_path.nodes) to next_node: $next_node"
 
     # customer service
-    if use_ngroute
-        if current_path.ng_fset[next_node]
-            @debug "  Infeasible extension from node $current_node to node $next_node (ng-route): $(current_path.ng_fset)"
-            return (false, current_path)
-        end
-    else
-        # elementary
-        if next_node in data.N_customers && current_path.served[next_node]
-            @debug "  Infeasible extension from node $current_node to node $next_node (elementary): $(current_path.served)"
-            return (false, current_path)
-        end
+    if current_path.ng_fset[next_node]
+        @debug "  Infeasible extension from node $current_node to node $next_node (ng-route): $(current_path.ng_fset)"
+        return (false, current_path)
     end
 
     
@@ -279,16 +270,8 @@ function compute_new_bpath(
     end
 
     # Customer service
-    if use_ngroute
-        update_path_ngroute!(new_path, next_node, ng_neighborhoods)
-        @debug "  new_path.ng_fset: $(new_path.ng_fset)"
-    else
-        # elementary
-        if next_node in data.N_customers
-            new_path.served[next_node] = true
-        end
-        @debug "  new_path.served: $(new_path.served)"
-    end
+    update_path_ngroute!(new_path, next_node, ng_neighborhoods)
+    @debug "  new_path.ng_fset: $(new_path.ng_fset)"
 
     # Cuts
     if cuts == "SR3"
@@ -307,7 +290,6 @@ function bpath_dominates(
     p2::BPathLabel,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -347,13 +329,7 @@ function bpath_dominates(
     end
 
     # ng-route resources
-    if use_ngroute
-        # Remark: this only works since the ng-route comparison is the final comparison
-        return bitvector_dominates(p1.ng_fset, p2.ng_fset)
-    end
-    
-    return true
-
+    return bitvector_dominates(p1.ng_fset, p2.ng_fset)
 end
 
 function add_bpath_to_collection!(
@@ -366,7 +342,6 @@ function add_bpath_to_collection!(
     vkey1::BPATH_VKEY_TYPE,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -380,7 +355,6 @@ function add_bpath_to_collection!(
                 p2, p1,
                 use_load,
                 use_time_windows,
-                use_ngroute,
                 cuts,
                 λvals,
             )
@@ -397,7 +371,6 @@ function add_bpath_to_collection!(
             p1, p2,
             use_load,
             use_time_windows,
-            use_ngroute,
             cuts,
             λvals,
         )
@@ -420,7 +393,6 @@ function generate_path_labels_from_node(
     starting_node::Int,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -483,7 +455,6 @@ function generate_path_labels_from_node(
                 next_node,
                 use_load,
                 use_time_windows,
-                use_ngroute,
                 ng_neighborhoods, 
                 cuts,
                 λvals,
@@ -499,7 +470,6 @@ function generate_path_labels_from_node(
                 new_vkey,
                 use_load,
                 use_time_windows,
-                use_ngroute,
                 cuts,
                 λvals,
             )
@@ -519,7 +489,6 @@ function generate_path_labels_all(
     modified_costs::Matrix{Float64},
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -552,7 +521,6 @@ function generate_path_labels_all(
             starting_node,
             use_load,
             use_time_windows,
-            use_ngroute,
             ng_neighborhoods,
             cuts,
             λvals,
@@ -748,8 +716,7 @@ function subproblem_iteration_benchmark(
         [data.B], [1],
     ),
     exploration_method::String = "bestfirst",
-    use_ngroute::Bool = false,
-    ng_neighborhoods::BitMatrix = falses(data.n_nodes, data.n_nodes),
+    ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
 
@@ -759,19 +726,14 @@ function subproblem_iteration_benchmark(
 
     start_time = time()
 
-    if use_ngroute
-        if length(λ) == 0
-            cuts = "NoCuts"
-        elseif keytype(λ) == NTuple{3, Int}
-            cuts = "SR3"
-        elseif keytype(λ) == Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}
-            cuts = "LmSR3"
-        else
-            error("Unrecognized key type for λ: $(keytype(λ))")
-        end
-    else
-        ng_neighborhoods = falses(data.n_nodes, data.n_nodes)
+    if length(λ) == 0
         cuts = "NoCuts"
+    elseif keytype(λ) == NTuple{3, Int}
+        cuts = "SR3"
+    elseif keytype(λ) == Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}
+        cuts = "LmSR3"
+    else
+        error("Unrecognized key type for λ: $(keytype(λ))")
     end
 
     if cuts == "NoCuts"
@@ -791,7 +753,6 @@ function subproblem_iteration_benchmark(
         modified_costs,
         use_load,
         use_time_windows,
-        use_ngroute,
         ng_neighborhoods,
         cuts,
         λvals,

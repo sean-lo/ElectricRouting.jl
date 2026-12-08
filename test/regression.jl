@@ -47,7 +47,6 @@ const CG_KWARGS = (
     use_nonlinear_charging = false,
     use_pruned_graph = true,
     exploration_method = "breadthfirst",
-    use_ngroute = true,
     ngroute_neighborhood_size = 5,
     ngroute_neighborhood_charging_size = 0,
     use_adaptive_ngroute = true,

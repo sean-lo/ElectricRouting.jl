@@ -33,11 +33,10 @@ Important arguments:
     - `charging_function::PiecewiseLinearIncreasingConcaveFunction`: definition of concave charging schedule $g$ to use (only piecewise linear functions currently supported)
 - `use_pruned_graph::Bool = false`: whether to attempt heuristic pricing on a subset of arcs (number of arcs entering/leaving each node controlled in `prune_graph_outdegree_sequence`)
 - `exploration_method::String = "bestfirst"`: in what order to retrieve unexplored, nondominated subpaths / paths from queue.
-- Path elementarity: 
-    - `use_ngroute::Bool = true`: whether to solve the *ng*-route relaxation [(Baldacci et al 2011)](https://pubsonline.informs.org/doi/10.1287/opre.1110.0975)
-    - `neighborhoods::Union{Nothing, BitMatrix} = nothing` if solving the *ng*-route relaxation, the choice of *ng*-neighborhoods at each node: `neighborhoods[i][j] = 1` iff node `i` is in the *ng*-neighborhood of node `j` 
+- Path elementarity: pricing always solves the *ng*-route relaxation [(Baldacci et al 2011)](https://pubsonline.informs.org/doi/10.1287/opre.1110.0975). For elementary routes, use full neighborhoods: `ng_neighborhoods = compute_ngroute_neighborhoods(graph, graph.n_customers, graph.n_customers)`.
     - `ngroute_neighborhood_size::Int = Int(ceil(sqrt(graph.n_customers)))`: the number of customer nodes to include in the *ng*-set of each node
     - `ngroute_neighborhood_charging_size::Int = 1`: the number of (nearest) customer nodes to include in the *ng*-set of each charging station, between `0` and `graph.n_customers` (each charging station is always in its own *ng*-set)
+    - `ng_neighborhoods::BitMatrix`: the *ng*-neighborhoods at each node: `ng_neighborhoods[i, j] = 1` iff node `i` is in the *ng*-neighborhood of node `j`. Defaults to `compute_ngroute_neighborhoods(graph, ngroute_neighborhood_size, ngroute_neighborhood_charging_size)`.
     - `use_adaptive_ngroute::Bool = true`: whether to adaptively grow *ng*-relaxations according to [Martinelli et al (2014)](https://www.sciencedirect.com/science/article/abs/pii/S0377221714004123)
 - Cutting planes
     - `use_SR3_cuts::Bool = true`: whether to use subset-row inequalities (includes *lm*-SRIs), first introduced in [Jepsen et al (2008)](https://pubsonline.informs.org/doi/10.1287/opre.1070.0449)

@@ -66,7 +66,6 @@ s = SubpathLabel(
         false,      # use_load
         true,       # use_time_windows
         true,       # use_nonlinear_charging
-        true,       # use_ngroute
         "NoCuts",
         Float64[],
         ;

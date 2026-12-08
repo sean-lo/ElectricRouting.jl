@@ -455,8 +455,7 @@ function path_formulation_column_generation_find_nondominated_paths(
     ),
     prune_graph_outdegree_sequence::Vector{Int} = Int[],
     exploration_method::String = "bestfirst",
-    use_ngroute::Bool = false,
-    ng_neighborhoods::Union{Nothing, BitMatrix} = nothing,
+    ng_neighborhoods::BitMatrix,
     verbose::Bool = false,
     time_limit::Float64 = Inf,
 )
@@ -497,7 +496,6 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
                 exploration_method = exploration_method,
-                use_ngroute = use_ngroute,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -513,7 +511,6 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
                 exploration_method = exploration_method,
-                use_ngroute = use_ngroute,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -557,7 +554,6 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
                 exploration_method = exploration_method,
-                use_ngroute = use_ngroute,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -573,7 +569,6 @@ function path_formulation_column_generation_find_nondominated_paths(
                 use_nonlinear_charging = use_nonlinear_charging,
                 charging_function = charging_function,
                 exploration_method = exploration_method,
-                use_ngroute = use_ngroute,
                 ng_neighborhoods = ng_neighborhoods,
                 time_limit = time_limit - (time() - start_time),
             )
@@ -653,8 +648,7 @@ function path_formulation_column_generation!(
     use_pruned_graph::Bool = false,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
     exploration_method::String = "bestfirst",
-    use_ngroute::Bool = false,
-    ng_neighborhoods::Union{Nothing, BitMatrix} = nothing,
+    ng_neighborhoods::BitMatrix,
     verbose::Bool = true,
     time_limit::Float64 = Inf,
     max_iters::Float64 = Inf,
@@ -721,7 +715,6 @@ function path_formulation_column_generation!(
                 : Int[]
             ),
             exploration_method = exploration_method,
-            use_ngroute = use_ngroute,
             ng_neighborhoods = ng_neighborhoods,
             verbose = verbose,
             time_limit = time_limit - (time() - start_time),
@@ -1292,10 +1285,13 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     use_pruned_graph::Bool = false,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
     exploration_method::String = "bestfirst",
-    use_ngroute::Bool = true,
-    ng_neighborhoods::Union{Nothing, BitMatrix} = nothing,
     ngroute_neighborhood_size::Int = Int(ceil(sqrt(data.n_customers))),
     ngroute_neighborhood_charging_size::Int = 1,
+    ng_neighborhoods::BitMatrix = compute_ngroute_neighborhoods(
+        graph,
+        ngroute_neighborhood_size,
+        ngroute_neighborhood_charging_size,
+    ),
     use_adaptive_ngroute::Bool = true,
     use_SR3_cuts::Bool = true,
     use_lmSR3_cuts::Bool = true,
@@ -1306,14 +1302,6 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     max_iters::Float64 = Inf,
 )
     start_time = time()
-
-    if use_ngroute && isnothing(ng_neighborhoods)
-        ng_neighborhoods = compute_ngroute_neighborhoods(
-            graph,
-            ngroute_neighborhood_size, 
-            ngroute_neighborhood_charging_size,
-        )
-    end
 
 
     printlist = String[]
@@ -1343,58 +1331,45 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             exploration_method,
         )
     )
-    if use_ngroute
-        push!(start_printlist, 
-            @sprintf(
-                """
-                use ngroute?:                   %s
-                ngroute neighborhood size:
-                    customers                   %3d
-                    depots                      %3d
-                    charging                    %3d
-                """,
-                use_ngroute,
-                ngroute_neighborhood_size,
-                1,
-                ngroute_neighborhood_charging_size,
-            )
+    push!(start_printlist, 
+        @sprintf(
+            """
+            ngroute neighborhood size:
+                customers                   %3d
+                depots                      %3d
+                charging                    %3d
+            """,
+            ngroute_neighborhood_size,
+            1,
+            ngroute_neighborhood_charging_size,
         )
+    )
+    push!(start_printlist,
+        @sprintf(
+            "use_adaptive_ngroute:           %s\n",
+            use_adaptive_ngroute
+        )
+    )
+    if use_SR3_cuts
         push!(start_printlist,
             @sprintf(
-                "use_adaptive_ngroute:           %s\n",
-                use_adaptive_ngroute
+                """
+                use_SR3_cuts?:                  %s
+                    use_lmSR3_cuts?:            %s
+                    max_SR3_cuts:               %3d
+                """,
+                use_SR3_cuts,
+                use_lmSR3_cuts,
+                max_SR3_cuts,
             )
         )
-        if use_SR3_cuts
-            push!(start_printlist,
-                @sprintf(
-                    """
-                    use_SR3_cuts?:                  %s
-                        use_lmSR3_cuts?:            %s
-                        max_SR3_cuts:               %3d
-                    """,
-                    use_SR3_cuts,
-                    use_lmSR3_cuts,
-                    max_SR3_cuts,
-                )
-            )
-        else
-            push!(start_printlist,
-                @sprintf(
-                    """
-                    use_SR3_cuts?:                  %s
-                    """,
-                    use_SR3_cuts,
-                )
-            )
-        end
     else
         push!(start_printlist,
             @sprintf(
                 """
-                use ngroute?:                   %s
+                use_SR3_cuts?:                  %s
                 """,
-                use_ngroute,
+                use_SR3_cuts,
             )
         )
     end
@@ -1446,11 +1421,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     CGIP_all_results = Dict[]
     all_params = Dict[]
     CG_all_params = Dict[]
-    if use_ngroute
-        CG_all_ng_neighborhoods = BitMatrix[]
-    else
-        CG_all_ng_neighborhoods = nothing
-    end
+    CG_all_ng_neighborhoods = BitMatrix[]
 
     while true
         continue_flag = false
@@ -1460,7 +1431,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         iteration_params["errored"] = false
         iteration_params["method"] = "none"
         iteration_params["ngroute_neighborhoods_expanded"] = 0
-        iteration_params["ngroute_neighborhood_size"] = use_ngroute ? (data.n_customers + data.n_charging) * mean(ng_neighborhoods[data.N_customers, vcat(data.N_customers, data.N_charging)]) : 0
+        iteration_params["ngroute_neighborhood_size"] = (data.n_customers + data.n_charging) * mean(ng_neighborhoods[data.N_customers, vcat(data.N_customers, data.N_charging)])
         iteration_params["cycles_lookup_length"] = 0
         iteration_params["implemented_SR3_cuts_count"] = 0
         iteration_params["converged"] = false
@@ -1482,7 +1453,6 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             use_pruned_graph = use_pruned_graph,
             prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
             exploration_method = exploration_method,
-            use_ngroute = use_ngroute,
             ng_neighborhoods = ng_neighborhoods,
             verbose = verbose,
             time_limit = time_limit - (time() - start_time),
@@ -1490,9 +1460,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         )
         push!(CGLP_all_results, CGLP_results)
         push!(CG_all_params, CG_params)
-        if use_ngroute
-            push!(CG_all_ng_neighborhoods, copy(ng_neighborhoods))
-        end
+        push!(CG_all_ng_neighborhoods, copy(ng_neighborhoods))
 
         if CGLP_results["errored"] || CG_params["cycled"]
             add_message!(printlist, "Terminating column generation...\n", verbose)
@@ -1555,7 +1523,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             iteration_params["converged"] = true
         end
 
-        if CG_params["converged"] && !continue_flag && !converged && use_ngroute && use_adaptive_ngroute
+        if CG_params["converged"] && !continue_flag && !converged && use_adaptive_ngroute
             # see if any path in solution was non-elementary
             cycles_lookup = detect_cycles_in_path_solution([p for (val, p) in CGLP_results["paths"]])
             entries_changed = 0
@@ -1570,7 +1538,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             add_message!(printlist, "\n", verbose)
         end
 
-        if CG_params["converged"] && !continue_flag && !converged && use_ngroute && use_SR3_cuts
+        if CG_params["converged"] && !continue_flag && !converged && use_SR3_cuts
             # if no path in solution was non-elementary, 
             # generate violated SR3 inequalities
             generated_SR3_list = enumerate_violated_path_SR3_inequalities(CGLP_results["paths"], data)

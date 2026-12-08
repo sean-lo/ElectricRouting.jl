@@ -252,7 +252,6 @@ function compute_new_subpath(
     next_node::Int,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -261,15 +260,8 @@ function compute_new_subpath(
     ;
 )
     # customer service
-    if use_ngroute
-        if current_subpath.ng_fset[next_node]
-            return (false, current_subpath)
-        end
-    else
-        # elementary
-        if next_node in data.N_customers && current_subpath.served[next_node] > 0
-            return (false, current_subpath)
-        end
+    if current_subpath.ng_fset[next_node]
+        return (false, current_subpath)
     end
 
     # Create new subpath
@@ -341,9 +333,7 @@ function compute_new_subpath(
     if next_node in data.N_customers
         new_subpath.served[next_node] += 1
     end
-    if use_ngroute
-        update_subpath_ngroute!(new_subpath, next_node, ng_neighborhoods)
-    end
+    update_subpath_ngroute!(new_subpath, next_node, ng_neighborhoods)
 
     # Cuts
     if cuts == "SR3"
@@ -360,7 +350,6 @@ function subpath_dominates(
     s2::SubpathLabel,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -413,16 +402,11 @@ function subpath_dominates(
         end
     end
     # ng-route resources
-    if use_ngroute
-        # Remark: this only works since the ng-route comparison is the final comparison
-        return (
-            bitvector_dominates(s1.ng_fset, s2.ng_fset) 
-            && bitvector_dominates(s1.ng_bset, s2.ng_bset) 
-            && bitvector_dominates(s1.ng_residue, s2.ng_residue)
-        )
-    end
-
-    return true
+    return (
+        bitvector_dominates(s1.ng_fset, s2.ng_fset) 
+        && bitvector_dominates(s1.ng_bset, s2.ng_bset) 
+        && bitvector_dominates(s1.ng_residue, s2.ng_residue)
+    )
 end
 
 
@@ -436,7 +420,6 @@ function add_subpath_to_collection!(
     vkey1::SUBPATH_VKEY_TYPE,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
 )
@@ -449,7 +432,6 @@ function add_subpath_to_collection!(
                 s2, s1,
                 use_load, 
                 use_time_windows, 
-                use_ngroute, 
                 cuts, 
                 λvals,
             )
@@ -465,7 +447,6 @@ function add_subpath_to_collection!(
             s1, s2,
             use_load, 
             use_time_windows, 
-            use_ngroute, 
             cuts, 
             λvals,
         )
@@ -489,7 +470,6 @@ function generate_subpath_labels_from_node(
     starting_node::Int,
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -555,7 +535,6 @@ function generate_subpath_labels_from_node(
                 next_node,
                 use_load,
                 use_time_windows,
-                use_ngroute,
                 ng_neighborhoods,
                 cuts,
                 λvals,
@@ -571,7 +550,6 @@ function generate_subpath_labels_from_node(
                 new_vkey,
                 use_load,
                 use_time_windows,
-                use_ngroute,
                 cuts,
                 λvals,
             )
@@ -609,7 +587,6 @@ function generate_subpath_labels_all(
     modified_costs::Matrix{Float64},
     use_load::Bool,
     use_time_windows::Bool,
-    use_ngroute::Bool,
     ng_neighborhoods::BitMatrix,
     cuts::String,
     λvals::Vector{Float64},
@@ -642,7 +619,6 @@ function generate_subpath_labels_all(
             starting_node,
             use_load,
             use_time_windows,
-            use_ngroute,
             ng_neighborhoods,
             cuts,
             λvals,
@@ -738,7 +714,6 @@ function compute_new_path(
     use_load::Bool,
     use_time_windows::Bool,
     use_nonlinear_charging::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64}
     ;
@@ -862,27 +837,17 @@ function compute_new_path(
         end
     end
 
-    # elementarity
-    if use_ngroute
-        (feasible, new_path_ng_fset) = check_path_ngroute(
-            current_path.ng_fset, 
-            current_node,
-            s.ng_fset,
-            s.ng_residue,
-            s.ng_bset,
-        )
-        if !feasible
-            # @debug "  Infeasible extension from node $current_node to node $next_node (ng-route): $(current_path.ng_fset), $(s.ng_bset)"
-            return (false, current_path)
-        end
-    else
-        # elementary
-        for i in eachindex(s.served)
-            if s.served[i] && current_path.served[i]
-                # @debug "  Infeasible extension from node $current_node to node $next_node (elementary): $(current_path.served), $(current_path.served)"
-                return (false, current_path)
-            end
-        end
+    # ng-route
+    (feasible, new_path_ng_fset) = check_path_ngroute(
+        current_path.ng_fset, 
+        current_node,
+        s.ng_fset,
+        s.ng_residue,
+        s.ng_bset,
+    )
+    if !feasible
+        # @debug "  Infeasible extension from node $current_node to node $next_node (ng-route): $(current_path.ng_fset), $(s.ng_bset)"
+        return (false, current_path)
     end
 
     new_path = copy(current_path)
@@ -910,9 +875,7 @@ function compute_new_path(
 
     # Customer service
     new_path.served .+= s.served
-    if use_ngroute
-        new_path.ng_fset = new_path_ng_fset
-    end
+    new_path.ng_fset = new_path_ng_fset
 
     # Cuts
     if cuts == "SR3"
@@ -931,7 +894,6 @@ function ppath_dominates(
     use_load::Bool,
     use_time_windows::Bool,
     use_nonlinear_charging::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
     ;
@@ -980,12 +942,7 @@ function ppath_dominates(
         end
     end
     # ng-route resources
-    if use_ngroute
-        # Remark: this only works since the ng-route comparison is the final comparison
-        return bitvector_dominates(p1.ng_fset, p2.ng_fset)
-    end
-
-    return true
+    return bitvector_dominates(p1.ng_fset, p2.ng_fset)
 end
 
 
@@ -1000,7 +957,6 @@ function add_ppath_to_collection!(
     use_load::Bool,
     use_time_windows::Bool,
     use_nonlinear_charging::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
     ;
@@ -1018,7 +974,6 @@ function add_ppath_to_collection!(
                 use_load,
                 use_time_windows,
                 use_nonlinear_charging,
-                use_ngroute,
                 cuts,
                 λvals,
                 ;
@@ -1037,7 +992,6 @@ function add_ppath_to_collection!(
             use_load, 
             use_time_windows, 
             use_nonlinear_charging,
-            use_ngroute, 
             cuts, 
             λvals,
             ;
@@ -1074,7 +1028,6 @@ function generate_path_labels_from_node(
     use_load::Bool,
     use_time_windows::Bool,
     use_nonlinear_charging::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
     ;
@@ -1140,7 +1093,6 @@ function generate_path_labels_from_node(
                     use_load,
                     use_time_windows,
                     use_nonlinear_charging,
-                    use_ngroute,
                     cuts,
                     λvals
                     ;
@@ -1157,7 +1109,6 @@ function generate_path_labels_from_node(
                     use_load,
                     use_time_windows,
                     use_nonlinear_charging,
-                    use_ngroute,
                     cuts,
                     λvals,
                     ;
@@ -1191,7 +1142,6 @@ function generate_path_labels_all(
     use_load::Bool,
     use_time_windows::Bool,
     use_nonlinear_charging::Bool,
-    use_ngroute::Bool,
     cuts::String,
     λvals::Vector{Float64},
     ;
@@ -1225,7 +1175,6 @@ function generate_path_labels_all(
             use_load,
             use_time_windows,
             use_nonlinear_charging,
-            use_ngroute,
             cuts,
             λvals,
             ;
@@ -1424,26 +1373,20 @@ function subproblem_iteration_ours(
         [data.B], [1],
     ),
     exploration_method::String = "bestfirst",
-    use_ngroute::Bool = false,
-    ng_neighborhoods::BitMatrix = falses(data.n_nodes, data.n_nodes),
+    ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
 
     start_time = time()
 
-    if use_ngroute
-        if length(λ) == 0
-            cuts = "NoCuts"
-        elseif keytype(λ) == NTuple{3, Int}
-            cuts = "SR3"
-        elseif keytype(λ) == Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}
-            cuts = "LmSR3"
-        else
-            error("Unrecognized key type for λ: $(keytype(λ))")
-        end
-    else
-        ng_neighborhoods = falses(data.n_nodes, data.n_nodes)
+    if length(λ) == 0
         cuts = "NoCuts"
+    elseif keytype(λ) == NTuple{3, Int}
+        cuts = "SR3"
+    elseif keytype(λ) == Tuple{NTuple{3, Int}, Tuple{Vararg{Int}}}
+        cuts = "LmSR3"
+    else
+        error("Unrecognized key type for λ: $(keytype(λ))")
     end
 
     if cuts == "NoCuts"
@@ -1463,7 +1406,6 @@ function subproblem_iteration_ours(
         modified_costs,
         use_load,
         use_time_windows,
-        use_ngroute,
         ng_neighborhoods,
         cuts,
         λvals,
@@ -1499,7 +1441,6 @@ function subproblem_iteration_ours(
         use_load,
         use_time_windows,
         use_nonlinear_charging,
-        use_ngroute,
         cuts,
         λvals,
         ;
