@@ -75,7 +75,7 @@ get_vkey(s::SubpathLabel) = (
     s.nodes, 
 )
 
-SUBPATH_VKEY_TYPE = Tuple{
+const SUBPATH_VKEY_TYPE = Tuple{
     Float64,
     Int,
     Int,
@@ -149,7 +149,7 @@ get_vkey(p::PPathLabel) = (
     p.nodes,
 )
 
-PPATH_VKEY_TYPE = Tuple{
+const PPATH_VKEY_TYPE = Tuple{
     Float64, 
     Int, 
     Int, 

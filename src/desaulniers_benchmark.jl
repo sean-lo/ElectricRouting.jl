@@ -41,7 +41,7 @@ get_vkey(p::BPathLabel) = (
     p.nodes,
 )
 
-BPATH_VKEY_TYPE = Tuple{
+const BPATH_VKEY_TYPE = Tuple{
     Float64,
     Int, 
     Int, 
