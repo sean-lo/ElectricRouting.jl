@@ -1327,18 +1327,6 @@ function compute_arc_modified_costs(
 end
 
 
-function prepare_lambda(
-    λ::Dict{NTuple{3, Int}, Float64},
-    n_nodes::Int,
-)
-    λvals = collect(values(λ))
-    λcust = falses(length(λ), n_nodes)
-    for (i, k) in enumerate(keys(λ))
-        λcust[i, collect(k)] .= true
-    end
-    return λvals, λcust
-end
-
 """
     CutFamily
 
@@ -1363,7 +1351,12 @@ function prepare_cuts(
     n_nodes::Int,
 )
     isempty(λ) && return NoCuts()
-    return SR3Cuts(prepare_lambda(λ, n_nodes)...)
+    vals = collect(values(λ))
+    cust = falses(length(λ), n_nodes)
+    for (i, S) in enumerate(keys(λ))
+        cust[i, collect(S)] .= true
+    end
+    return SR3Cuts(vals, cust)
 end
 
 """

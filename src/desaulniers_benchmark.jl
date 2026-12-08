@@ -84,19 +84,6 @@ function update_path_ngroute!(
     return 
 end
 
-function update_path_cut_labels_SR3!(
-    new_path::BPathLabel,
-    next_node::Int,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
-)
-    ## IMPORTANT: update cost before flabels
-    ## since flabels affect cost
-    SR3_update_cost!(new_path, next_node, λvals, λcust)
-    SR3_update_cut_flabels!(new_path, next_node, λcust)
-    return
-end
-
 function compute_new_bpath(
     current_path::BPathLabel,
     data::EVRPData,
@@ -106,9 +93,7 @@ function compute_new_bpath(
     next_node::Int,
     settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
-    cuts::String,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
+    cuts::CutFamily,
 )
     @debug "Computing new path from nodes: $(current_path.nodes) to next_node: $next_node"
 
@@ -253,10 +238,8 @@ function compute_new_bpath(
     @debug "  new_path.ng_fset: $(new_path.ng_fset)"
 
     # Cuts
-    if cuts == "SR3"
-        update_path_cut_labels_SR3!(new_path, next_node, λvals, λcust)
-        @debug "  new_path.cut_flabels: $(new_path.cut_flabels)"
-    end
+    update_cut_labels!(new_path, next_node, cuts)
+    @debug "  new_path.cut_flabels: $(new_path.cut_flabels)"
 
     return (true, new_path)
 end
@@ -265,18 +248,11 @@ function bpath_dominates(
     p1::BPathLabel,
     p2::BPathLabel,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
 )
-    if cuts == "NoCuts"
-        if p1.cost > p2.cost
-            return false
-        end
-    else
-        # cuts == "SR3"
-        if p1.cost - p2.cost > sum(λvals[p1.cut_flabels .& .~p2.cut_flabels])
-            return false
-        end
+    # Reduced cost comparison (depends on cuts)
+    if !cost_dominates(p1, p2, cuts)
+        return false
     end
 
     # Time windows
@@ -316,8 +292,7 @@ function add_bpath_to_collection!(
     p1::BPathLabel,
     vkey1::BPATH_VKEY_TYPE,
     settings::ProblemSettings,
-    cuts::String,
-    λvals::Vector{Float64},
+    cuts::CutFamily,
 )
     added = true
     switched = false
@@ -329,7 +304,6 @@ function add_bpath_to_collection!(
                 p2, p1,
                 settings,
                 cuts,
-                λvals,
             )
                 added = false
                 break
@@ -344,7 +318,6 @@ function add_bpath_to_collection!(
             p1, p2,
             settings,
             cuts,
-            λvals,
         )
             pop!(collection, vkey2)
         end
@@ -365,9 +338,7 @@ function generate_path_labels_from_node(
     starting_node::Int,
     settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
-    cuts::String,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
+    cuts::CutFamily,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -390,7 +361,7 @@ function generate_path_labels_from_node(
         starting_node,
         data,
         ;
-        n_cuts = length(λvals),
+        n_cuts = num_cuts(cuts),
     )
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
@@ -420,8 +391,6 @@ function generate_path_labels_from_node(
                 settings,
                 ng_neighborhoods, 
                 cuts,
-                λvals,
-                λcust,
             )
             !feasible && continue
 
@@ -432,7 +401,6 @@ function generate_path_labels_from_node(
                 new_vkey,
                 settings,
                 cuts,
-                λvals,
             )
             if added && !(next_node in data.N_depots)
                 add_state_to_unexplored_states!(unexplored_states, new_vkey)
@@ -450,9 +418,7 @@ function generate_path_labels_all(
     modified_costs::Matrix{Float64},
     settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
-    cuts::String,
-    λvals::Vector{Float64},
-    λcust::BitMatrix,
+    cuts::CutFamily,
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
@@ -481,8 +447,6 @@ function generate_path_labels_all(
             settings,
             ng_neighborhoods,
             cuts,
-            λvals,
-            λcust,
             ;
             pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
@@ -665,14 +629,7 @@ function solve_pricing_problem(
 
     start_time = time()
 
-    if length(λ) == 0
-        cuts = "NoCuts"
-        λvals = Float64[]
-        λcust = falses(length(λ), data.n_nodes)
-    else
-        cuts = "SR3"
-        λvals, λcust = prepare_lambda(λ, data.n_nodes)
-    end
+    cuts = prepare_cuts(λ, data.n_nodes)
 
     (timed_out, path_labels_time, path_labels) = generate_path_labels_all(
         data, 
@@ -681,8 +638,6 @@ function solve_pricing_problem(
         settings,
         ng_neighborhoods,
         cuts,
-        λvals,
-        λcust,
         ;
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
