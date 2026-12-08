@@ -510,7 +510,7 @@ function convert_path_label_to_path(
     Converts a BPathLabel into a Path.
     Checks that the path is feasible.
     """
-    if settings.use_nonlinear_charging
+    if !(settings.charging_function isa LinearCharging)
         error("Nonlinear charging not yet supported in benchmark method.")
     end
     p = Path(
@@ -623,7 +623,7 @@ function solve_pricing_problem(
     time_limit::Float64 = Inf,
 )
 
-    if settings.use_nonlinear_charging
+    if !(settings.charging_function isa LinearCharging)
         error("Monodirectional labeling with nonlinear charging (Nafstad et al. 2025) is not implemented yet.")
     end
 

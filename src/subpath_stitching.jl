@@ -602,20 +602,12 @@ function compute_new_path(
 
     # Time windows feasibility
     if settings.use_time_windows
-        if settings.use_nonlinear_charging
-            # time_end_earliest
-            charging_duration_min = compute_charging_duration(
-                settings.charging_function,
-                current_path.charge_end_max, # BendMax{p}
-                s.charge_taken, # B(s)
-            )
-        else
-            # time_end_earliest
-            charging_duration_min = max(
-                0, 
-                s.charge_taken - current_path.charge_end_max, # B(s) - BendMax{p}
-            )
-        end
+        # time_end_earliest
+        charging_duration_min = compute_charging_duration(
+            settings.charging_function,
+            current_path.charge_end_max, # BendMax{p}
+            s.charge_taken, # B(s)
+        )
         # @debug "  charging_duration_min = $charging_duration_min"
 
         if current_path.time_end_earliest + charging_duration_min > s.time_start_latest
@@ -632,53 +624,33 @@ function compute_new_path(
             return (false, current_path)
         end
 
-        if settings.use_nonlinear_charging
-            # charge_end_max 
-            charge_end_max_before_subpath = min(
-                data.B,
-                max(
-                    compute_end_charge(
-                        settings.charging_function,
-                        # charging duration
-                        max(
-                            0,
-                            s.P - current_path.time_end_earliest,
-                        ), # (P(s) - \TendMin{p})⁺
-                        # initial charge
-                        current_path.charge_end_max, # BendMax{p}
-                    ),
-                    s.charge_taken
-                ),
-            )
-        else
-            charge_end_max_before_subpath = min(
-                data.B,
+        # charge_end_max 
+        charge_end_max_before_subpath = min(
+            data.B,
+            max(
+                compute_end_charge(
+                    settings.charging_function,
+                    # charging duration
                     max(
-                    current_path.charge_end_max,
-                    current_path.charge_end_max
-                    + s.P - current_path.time_end_earliest,
-                    s.charge_taken
+                        0,
+                        s.P - current_path.time_end_earliest,
+                    ), # (P(s) - \TendMin{p})⁺
+                    # initial charge
+                    current_path.charge_end_max, # BendMax{p}
                 ),
-            )
-        end
+                s.charge_taken
+            ),
+        )
         # @debug "  charge_end_max_before_subpath = $charge_end_max_before_subpath"
         new_charge_end_max = charge_end_max_before_subpath - s.charge_taken
         # @debug "  new_charge_end_max = $new_charge_end_max"
     else
-        if settings.use_nonlinear_charging
-            # time_end_earliest
-            charging_duration_min = compute_charging_duration(
-                settings.charging_function,
-                current_path.charge_end_max,
-                s.charge_taken,
-            )
-        else
-            # time_end_earliest
-            charging_duration_min = max(
-                0,
-                s.charge_taken - current_path.charge_end_max,
-            )
-        end
+        # time_end_earliest
+        charging_duration_min = compute_charging_duration(
+            settings.charging_function,
+            current_path.charge_end_max,
+            s.charge_taken,
+        )
         # @debug "  charging_duration_min = $charging_duration_min"
         new_time_end_earliest = s.time_taken + current_path.time_end_earliest + charging_duration_min
 
@@ -773,24 +745,15 @@ function ppath_dominates(
     
     # Time resources comparison (time and charge)
 
-    if settings.use_nonlinear_charging
-        if (
-            p1.time_end_earliest 
-            + compute_charging_duration(
-                settings.charging_function,
-                p1.charge_end_max,
-                p2.charge_end_max,
-            )
-        ) > p2.time_end_earliest
-            return false
-        end
-    else
-        if (
-            p1.time_end_earliest 
-            + max(0, p2.charge_end_max - p1.charge_end_max)
-        ) > p2.time_end_earliest
-            return false
-        end
+    if (
+        p1.time_end_earliest 
+        + compute_charging_duration(
+            settings.charging_function,
+            p1.charge_end_max,
+            p2.charge_end_max,
+        )
+    ) > p2.time_end_earliest
+        return false
     end
     
     # Load 
@@ -1099,15 +1062,11 @@ function convert_path_label_to_path(
         charging_amount = popfirst!(charging_amounts)
         prev_time = current_time
         prev_charge = current_charge
-        if settings.use_nonlinear_charging
-            time_diff = compute_charging_duration(
-                settings.charging_function,
-                current_charge,
-                current_charge + charging_amount,
-            )
-        else
-            time_diff = charging_amount
-        end
+        time_diff = compute_charging_duration(
+            settings.charging_function,
+            current_charge,
+            current_charge + charging_amount,
+        )
         current_time = current_time + time_diff
         current_charge = current_charge + charging_amount
         @assert current_time <= data.T

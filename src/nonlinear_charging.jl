@@ -1,3 +1,19 @@
+"""
+    LinearCharging()
+
+Linear charging at rate 1: charge is measured in linear-charging-time units
+(`B = B_ * inverse_refueling_rate`), so charging for a duration `τ` adds `τ`
+units of charge. The default charging model; the alternative is a
+`PiecewiseLinearIncreasingConcaveFunction`.
+"""
+struct LinearCharging end
+
+compute_charging_duration(::LinearCharging, charge_lower::Real, charge_upper::Real) =
+    max(zero(charge_upper - charge_lower), charge_upper - charge_lower)
+
+compute_end_charge(::LinearCharging, charging_duration::Real, initial_charge::Real) =
+    initial_charge + charging_duration
+
 abstract type PiecewiseLinearIncreasingFunction end 
 
 struct PiecewiseLinearIncreasingConcaveFunction <: PiecewiseLinearIncreasingFunction

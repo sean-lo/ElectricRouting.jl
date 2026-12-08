@@ -62,7 +62,6 @@ s = SubpathLabel(
         p, data, graph, current_node, next_node, s,
         ProblemSettings(
             use_time_windows = true,
-            use_nonlinear_charging = true,
             charging_function = g,
         ),
         NoCuts(),

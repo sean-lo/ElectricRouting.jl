@@ -1094,8 +1094,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     settings = ProblemSettings(
         use_load = use_load,
         use_time_windows = use_time_windows,
-        use_nonlinear_charging = use_nonlinear_charging,
-        charging_function = charging_function,
+        charging_function = (use_nonlinear_charging ? charging_function : LinearCharging()),
     )
     options = CGOptions(
         pricing_method = parse_pricing_method(method),

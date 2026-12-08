@@ -49,4 +49,18 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         @test compute_end_charge(f, 5, 3) ≈ f(finv(3) + 5)
         @test compute_end_charge(f, -5, 3) ≈ f(finv(3) - 5)
     end
+
+    @testset "LinearCharging agrees with a one-segment slope-1 function" begin
+        l = LinearCharging()
+        g1 = PiecewiseLinearIncreasingConcaveFunction([100], [1])
+        @test compute_charging_duration(l, 5, 25) === 20
+        @test compute_charging_duration(l, 10, 8) === 0
+        @test compute_end_charge(l, 7, 3) === 10
+        for (lo, hi) in [(5, 25), (0, 100), (10, 8)]
+            @test compute_charging_duration(l, lo, hi) ≈ compute_charging_duration(g1, lo, hi)
+        end
+        for (τ, y0) in [(0, 3), (7, 3), (50, 20)]
+            @test compute_end_charge(l, τ, y0) ≈ compute_end_charge(g1, τ, y0)
+        end
+    end
 end

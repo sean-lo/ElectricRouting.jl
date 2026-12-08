@@ -22,7 +22,8 @@ include("arc_formulation.jl")
 export EVRPData, EVRPGraph, Path, Subpath, ChargingArc
 
 # Charging functions
-export PiecewiseLinearIncreasingConcaveFunction,
+export LinearCharging,
+    PiecewiseLinearIncreasingConcaveFunction,
     PiecewiseLinearIncreasingConvexFunction,
     invert, compute_charging_duration, compute_end_charge
 

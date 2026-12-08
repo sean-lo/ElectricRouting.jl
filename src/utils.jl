@@ -213,18 +213,19 @@ end
 
 """
     ProblemSettings(; use_load = false, use_time_windows = false,
-        use_nonlinear_charging = false, charging_function)
+        charging_function = LinearCharging())
 
 Constraints and charging model of the routing problem being solved. Passed
 unchanged through column generation, pricing and conversion of labels to
-paths. Parametric in the charging function's type so that this file does not
-depend on nonlinear_charging.jl.
+paths. The charging model is the type of `charging_function`:
+`LinearCharging()` or a `PiecewiseLinearIncreasingConcaveFunction`. Both are
+defined in nonlinear_charging.jl; the struct is parametric in that type so
+that this file does not depend on nonlinear_charging.jl.
 """
 Base.@kwdef struct ProblemSettings{F}
     use_load::Bool = false
     use_time_windows::Bool = false
-    use_nonlinear_charging::Bool = false
-    charging_function::F
+    charging_function::F = LinearCharging()
 end
 
 """
