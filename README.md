@@ -29,8 +29,8 @@ Important arguments:
 - `use_time_windows::Bool = false`: whether to include time window constraints.
 - `use_load::Bool = false`: whether to include vehicle capacity constraints.
 - Nonlinear charging:
-    - `use_nonlinear_charging::Bool = true`: whether to use nonlinear charging schedule $g$.
-    - `charging_function::PiecewiseLinearIncreasingConcaveFunction`: definition of concave charging schedule $g$ to use (only piecewise linear functions currently supported)
+    - `use_nonlinear_charging::Bool = false`: whether to use a nonlinear charging schedule $g$ (otherwise charging is linear, one unit of charge per unit of time).
+    - `charging_function::PiecewiseLinearIncreasingConcaveFunction = montoya_charging_function(data.B)`: the concave charging schedule $g$, used when `use_nonlinear_charging = true` (only piecewise linear functions currently supported). The default has the shape of the 22 kW charger of [Montoya et al (2017)](https://doi.org/10.1016/j.trb.2017.02.004), scaled so that a full charge takes as long as with linear charging.
 - `use_pruned_graph::Bool = false`: whether to attempt heuristic pricing on a subset of arcs (number of arcs entering/leaving each node controlled in `prune_graph_outdegree_sequence`)
 - `pricing_exploration_method::String = "bestfirst"`: in what order to retrieve unexplored, nondominated subpaths / paths from queue.
 - Path elementarity: pricing always solves the *ng*-route relaxation [(Baldacci et al 2011)](https://pubsonline.informs.org/doi/10.1287/opre.1110.0975). For elementary routes, use full neighborhoods: `ng_neighborhoods = compute_ngroute_neighborhoods(data, data.n_customers, data.n_customers)`.

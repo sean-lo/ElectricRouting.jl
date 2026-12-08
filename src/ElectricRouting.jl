@@ -24,6 +24,7 @@ export EVRPData, EVRPGraph, Path, Subpath, ChargingArc
 # Charging functions
 export LinearCharging,
     PiecewiseLinearIncreasingConcaveFunction,
+    montoya_charging_function,
     PiecewiseLinearIncreasingConvexFunction,
     invert, compute_charging_duration, compute_end_charge
 

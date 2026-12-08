@@ -50,6 +50,19 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         @test compute_end_charge(f, -5, 3) ≈ f(finv(3) - 5)
     end
 
+    @testset "montoya_charging_function" begin
+        B = 4000
+        g = montoya_charging_function(B)
+        @test g(0) == 0
+        @test g(0.6B) ≈ 0.84B
+        @test g(0.8B) ≈ 0.96B
+        @test g(B) ≈ B
+        @test compute_charging_duration(g, 0, B) ≈ B
+        @test compute_charging_duration(g, 0.84B, 0.96B) ≈ 0.2B
+        @test compute_end_charge(g, 0.2B, 0.96B) ≈ B
+        @test all(g(t) ≥ t for t in 0:100:B)    # from empty, at least as much charge as linear charging at every time
+    end
+
     @testset "LinearCharging agrees with a one-segment slope-1 function" begin
         l = LinearCharging()
         g1 = PiecewiseLinearIncreasingConcaveFunction([100], [1])

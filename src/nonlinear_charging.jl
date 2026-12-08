@@ -89,6 +89,24 @@ function PiecewiseLinearIncreasingConcaveFunction(
     )
 end
 
+"""
+    montoya_charging_function(B)
+
+Concave piecewise-linear charging function with the shape of the 22 kW
+("moderate") charger of Montoya et al. (2017, Fig. 8), scaled so that a full
+charge from 0 to `B` takes time `B`, as with `LinearCharging` (Nafstad et al.
+(2025) scale their "normal" charger the same way).
+
+Montoya et al.'s breakpoints, as fractions of the full-charge time and of
+the battery capacity, are about (0.61, 0.85), (0.76, 0.95) and (1, 1). They
+are rounded here to rates 1.4, 0.6 and 0.2 on the time intervals 0.6B, 0.2B
+and 0.2B, i.e. breakpoints (0.6B, 0.84B), (0.8B, 0.96B) and (B, B).
+"""
+montoya_charging_function(B::Real) = PiecewiseLinearIncreasingConcaveFunction(
+    [0.6 * B, 0.2 * B, 0.2 * B],
+    [1.4, 0.6, 0.2],
+)
+
 struct PiecewiseLinearIncreasingConvexFunction <: PiecewiseLinearIncreasingFunction
     N::Int
     x_intervals::Vector{<:Real}

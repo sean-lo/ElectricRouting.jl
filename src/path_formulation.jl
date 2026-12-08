@@ -1069,9 +1069,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     use_time_windows::Bool = false,
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,
-    charging_function::PiecewiseLinearIncreasingConcaveFunction = PiecewiseLinearIncreasingConcaveFunction(
-        [data.B], [1],
-    ),
+    charging_function::PiecewiseLinearIncreasingConcaveFunction = montoya_charging_function(data.B),
     use_pruned_graph::Bool = false,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
     pricing_exploration_method::String = "bestfirst",
