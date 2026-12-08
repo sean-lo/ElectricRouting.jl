@@ -133,7 +133,7 @@ function PiecewiseLinearIncreasingConvexFunction(
     @assert all(x_intervals .> 0)
     y_breakpoints = vcat(0, cumsum(x_intervals .* slopes))
     y_intervals = y_breakpoints[2:end] .- y_breakpoints[1:end-1]
-    return new(
+    return PiecewiseLinearIncreasingConvexFunction(
         length(x_intervals),
         x_intervals, 
         vcat(0, cumsum(x_intervals)),

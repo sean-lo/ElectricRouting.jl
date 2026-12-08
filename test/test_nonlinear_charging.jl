@@ -31,6 +31,19 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         @test compute_charging_duration(f, 10, 8) ≈ 0    # no charging needed
     end
 
+    @testset "convex constructor and inverse" begin
+        # slopes 1, 2, 4 on time intervals of length 2, 5, 3 (breakpoints at t = 0, 2, 7, 10)
+        c = PiecewiseLinearIncreasingConvexFunction([2, 5, 3], [1, 2, 4])
+        @test c(0) == 0
+        @test c(2) == 2
+        @test c(7) == 12
+        @test c(10) == 24
+        @test c.max_val == 10
+        cinv = invert(c)
+        @test cinv(12) ≈ 7
+        @test cinv(24) ≈ 10
+    end
+
     @testset "compute_end_charge(g, charging_duration, initial_charge)" begin
         finv = invert(f)
         @test compute_end_charge(f, 0, 3) ≈ 3
