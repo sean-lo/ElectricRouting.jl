@@ -941,8 +941,8 @@ function generate_path_labels_all(
             },
         },
     }()
-    # Threads.@threads for starting_node in graph.N_depots
-    for starting_node in graph.N_depots
+    # Threads.@threads for starting_node in data.N_depots
+    for starting_node in data.N_depots
         (timed_out, all_path_labels[starting_node]) = generate_path_labels_from_node(
             data,
             graph,
@@ -959,7 +959,7 @@ function generate_path_labels_all(
         end
     end
 
-    for starting_node in graph.N_depots, end_node in data.N_charging
+    for starting_node in data.N_depots, end_node in data.N_charging
         pop!(all_path_labels[starting_node], end_node)
     end
 
@@ -1018,7 +1018,7 @@ function convert_path_label_to_path(
     p = Path(
         subpaths = Subpath[],
         charging_arcs = ChargingArc[],
-        served = zeros(Int, graph.n_customers),
+        served = zeros(Int, data.n_customers),
         load = 0,
         arcs = NTuple{2, Int}[],
     )
@@ -1037,14 +1037,14 @@ function convert_path_label_to_path(
         current_charge = current_charge - subpath_label.charge_taken
         @assert current_time <= data.T + TIME_CHARGE_TOL
         @assert current_charge >= - TIME_CHARGE_TOL
-        served = zeros(Int, graph.n_customers)
+        served = zeros(Int, data.n_customers)
         for j in subpath_label.nodes
-            if j in graph.N_customers
+            if j in data.N_customers
                 served[j] += 1
             end
         end
         s = Subpath(
-            n_customers = graph.n_customers,
+            n_customers = data.n_customers,
             starting_node = subpath_label.nodes[1],
             starting_time = prev_time,
             starting_charge = prev_charge,

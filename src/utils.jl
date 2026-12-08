@@ -196,30 +196,17 @@ struct EVRPData
     travel_cost_coeff::Int
 end
 
+"""
+    EVRPGraph(G, A, min_t, min_q)
+
+The arcs that pricing may use, as a directed graph `G` and as the arc set `A`,
+with lower bounds used for pruning: `min_t[i]` on the time and `min_q[i]` on
+the charge still needed after node `i`. Instance data (costs, times, charge,
+time windows, node sets) lives in `EVRPData`.
+"""
 struct EVRPGraph
     G::SimpleDiGraph{Int}
-    node_labels::Dict{Int, String}
-    c::Array{Int, 2}
-    t::Array{Int, 2}
-    q::Array{Int, 2}
-    d::Vector{Int}
-    C::Int
-    N_customers::UnitRange{Int}
-    n_customers::Int
-    N_depots::UnitRange{Int}
-    n_depots::Int
-    N_charging::UnitRange{Int}
-    n_charging::Int
-    N_depots_charging::UnitRange{Int}
-    n_depots_charging::Int
-    N_nodes::UnitRange{Int}
-    n_nodes::Int
     A::Set{Tuple{Int, Int}}
-    T::Int
-    B::Int
-    inverse_refueling_rate::Float64
-    α::Vector{Int}
-    β::Vector{Int}
     min_t::Vector{Int}
     min_q::Vector{Int}
 end
@@ -1031,54 +1018,28 @@ function generate_graph_from_data(
         add_edge!(G, i, j)
     end
 
-    return EVRPGraph(
-        G,
-        copy(data.node_labels),
-        copy(data.c),
-        copy(data.t),
-        copy(data.q),
-        copy(data.d),
-        data.C,
-        data.N_customers,
-        data.n_customers,
-        data.N_depots,
-        data.n_depots,
-        data.N_charging,
-        data.n_charging,
-        data.N_depots_charging,
-        data.n_depots_charging,
-        data.N_nodes,
-        data.n_nodes,
-        A,
-        data.T,
-        data.B,
-        data.inverse_refueling_rate,
-        copy(data.α), 
-        copy(data.β),
-        tc_depot,
-        cc_depot_charging,
-    )
+    return EVRPGraph(G, A, tc_depot, cc_depot_charging)
 
 end
 
 function create_pruned_edges(
-    graph::EVRPGraph,
+    data::EVRPData,
     k::Int,
 )
     A = Set{Tuple{Int, Int}}()
     # 1. include self-loops in depots
-    union!(A, [(i, i) for i in graph.N_depots])
+    union!(A, [(i, i) for i in data.N_depots])
     # 2. include all pairs between depots and charging stations
-    union!(A, [(i, j) for (i, j) in permutations(graph.N_depots_charging, 2)])
+    union!(A, [(i, j) for (i, j) in permutations(data.N_depots_charging, 2)])
     # 3. for each depot or charging station, include edges to and from nearest k customers
-    for node in graph.N_depots_charging
-        closest_customers = sortperm(graph.t[node, graph.N_customers])[1:k]
+    for node in data.N_depots_charging
+        closest_customers = sortperm(data.t[node, data.N_customers])[1:k]
         union!(A, [(node, i) for i in closest_customers])
         union!(A, [(i, node) for i in closest_customers])
     end
     # 4. for each customer, include edges to and from nearest k customers (excluding themselves)
-    for node in graph.N_customers
-        closest_customers = setdiff(sortperm(graph.t[node, graph.N_customers])[1:k], node)
+    for node in data.N_customers
+        closest_customers = setdiff(sortperm(data.t[node, data.N_customers])[1:k], node)
         union!(A, [(node, i) for i in closest_customers])
         union!(A, [(i, node) for i in closest_customers])
     end
@@ -1087,18 +1048,18 @@ function create_pruned_edges(
 end
 
 function create_pruned_edges(
-    graph,
-    k,
+    data::EVRPData,
+    k::Int,
     modified_costs::Matrix{Float64},
 )
     A = Set{Tuple{Int, Int}}()
     # 1. include self-loops in depots
-    union!(A, [(i, i) for i in graph.N_depots])
+    union!(A, [(i, i) for i in data.N_depots])
     # 2. include all nodes incoming and outgoing from depots
-    union!(A, [(i, j) for i in graph.N_depots for j in graph.N_nodes])
-    union!(A, [(i, j) for i in graph.N_nodes for j in graph.N_depots])
+    union!(A, [(i, j) for i in data.N_depots for j in data.N_nodes])
+    union!(A, [(i, j) for i in data.N_nodes for j in data.N_depots])
     # 3. at customers and charging stations, include edges to and from nearest k customers based on modified costs
-    N_customers_charging = union(graph.N_customers, graph.N_charging)
+    N_customers_charging = union(data.N_customers, data.N_charging)
     for node in N_customers_charging
         closest_nodes = sortperm(modified_costs[node, N_customers_charging])[1:k+1]
         union!(A, [(node, i) for i in closest_nodes])
@@ -1110,55 +1071,21 @@ function create_pruned_edges(
 end
 
 function prune_graph(
-    graph::EVRPGraph,
+    data::EVRPData,
     modified_costs::Matrix{Float64},
     ;
     k::Int = 5,
 )
-    A = create_pruned_edges(graph, k, modified_costs)
+    A = create_pruned_edges(data, k, modified_costs)
 
-    G = SimpleDiGraph{Int}(graph.n_nodes)
+    G = SimpleDiGraph{Int}(data.n_nodes)
     for (i, j) in A
         add_edge!(G, i, j)
     end
-    t_ds = dijkstra_shortest_paths(G, collect(graph.N_depots), graph.t)
-    q_ds = dijkstra_shortest_paths(G, collect(graph.N_depots_charging), graph.q)
+    t_ds = dijkstra_shortest_paths(G, collect(data.N_depots), data.t)
+    q_ds = dijkstra_shortest_paths(G, collect(data.N_depots_charging), data.q)
 
-    node_labels = merge(Dict(
-        i => "Depot $ind" for (ind, i) in enumerate(graph.N_depots)
-    ), Dict(
-        i => "Customer $ind" for (ind, i) in enumerate(graph.N_customers)
-    ), Dict(
-        i => "Charging $ind" for (ind, i) in enumerate(graph.N_charging)
-    ))
-
-    return EVRPGraph(
-        G,
-        node_labels,
-        copy(graph.c),
-        copy(graph.t),
-        copy(graph.q),
-        copy(graph.d),
-        graph.C,
-        graph.N_customers,
-        graph.n_customers,
-        graph.N_depots,
-        graph.n_depots,
-        graph.N_charging,
-        graph.n_charging,
-        graph.N_depots_charging,
-        graph.n_depots_charging,
-        graph.N_nodes,
-        graph.n_nodes,
-        A,
-        graph.T,
-        graph.B,
-        graph.inverse_refueling_rate,
-        copy(graph.α), 
-        copy(graph.β),
-        t_ds.dists,
-        q_ds.dists,
-    )
+    return EVRPGraph(G, A, t_ds.dists, q_ds.dists)
 end
 
 function generate_time_windows(
@@ -1242,7 +1169,7 @@ function charge_to_specified_level(
 end
 
 function compute_ngroute_neighborhoods(
-    graph::EVRPGraph,
+    data::EVRPData,
     ngroute_neighborhood_size::Int,
     ngroute_neighborhood_charging_size::Int,
     ;
@@ -1250,25 +1177,25 @@ function compute_ngroute_neighborhoods(
     """
     neighborhoods[i,j] == 1 iff node i is in the ng-neighborhood of node j 
     """
-    if !(1 ≤ ngroute_neighborhood_size ≤ graph.n_customers)
+    if !(1 ≤ ngroute_neighborhood_size ≤ data.n_customers)
         error()
     end
-    if !(0 ≤ ngroute_neighborhood_charging_size ≤ graph.n_customers)
+    if !(0 ≤ ngroute_neighborhood_charging_size ≤ data.n_customers)
         error()
     end
-    neighborhoods = falses(graph.n_nodes, graph.n_nodes)
-    for i in graph.N_customers
-        neighborhoods[sortperm(graph.c[i, graph.N_customers])[1:ngroute_neighborhood_size], i] .= true
+    neighborhoods = falses(data.n_nodes, data.n_nodes)
+    for i in data.N_customers
+        neighborhoods[sortperm(data.c[i, data.N_customers])[1:ngroute_neighborhood_size], i] .= true
         # do not include any charging stations / depots in the neighborhoods of customers,
         # since there is no limit on repeat visits to charging stations / depots
     end
-    for i in graph.N_depots
+    for i in data.N_depots
         # Include itself
         neighborhoods[i,i] = true
     end
-    for i in graph.N_charging
+    for i in data.N_charging
         neighborhoods[i,i] = true
-        neighborhoods[sortperm(graph.c[i, graph.N_customers])[1:ngroute_neighborhood_charging_size], i] .= true
+        neighborhoods[sortperm(data.c[i, data.N_customers])[1:ngroute_neighborhood_charging_size], i] .= true
     end
     return neighborhoods
 end

@@ -447,7 +447,7 @@ function path_formulation_column_generation_find_nondominated_paths(
     ]
 
     for k in prune_graph_outdegree_sequence
-        pruned_graph = prune_graph(graph, modified_costs; k = k)
+        pruned_graph = prune_graph(data, modified_costs; k = k)
 
         result = solve_pricing_problem(
             options.pricing_method,
@@ -1078,7 +1078,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     ngroute_neighborhood_size::Int = Int(ceil(sqrt(data.n_customers))),
     ngroute_neighborhood_charging_size::Int = 1,
     ng_neighborhoods::BitMatrix = compute_ngroute_neighborhoods(
-        graph,
+        data,
         ngroute_neighborhood_size,
         ngroute_neighborhood_charging_size,
     ),
