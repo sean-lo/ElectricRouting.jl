@@ -24,19 +24,11 @@
 # Exits with status 1 if any check fails.
 
 using TOML
+using Printf
+using Gurobi
+using ElectricRouting
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
-for f in [
-    "utils", 
-    "nonlinear_charging", 
-    "read_evrptw_data", 
-    "path_formulation",
-    "subpath_stitching", 
-    "desaulniers_benchmark", 
-    "feasibility",
-]
-    include(joinpath(ROOT, "src", f * ".jl"))
-end
 
 const BASELINE_FP = joinpath(@__DIR__, "regression_baseline.toml")
 const DATA_DIR = joinpath(ROOT, "data", "evrptw_multidepot")

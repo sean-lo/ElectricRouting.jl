@@ -2,17 +2,10 @@
 # Run from the repo root: julia --project=. test/test_nonlinear_stitching.jl
 
 using Test
+using ElectricRouting
+using ElectricRouting: PPathLabel, SubpathLabel, SUBPATH_VKEY_TYPE, compute_new_path
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
-for f in [
-    "utils",
-    "nonlinear_charging",
-    "read_evrptw_data",
-    "path_formulation",
-    "subpath_stitching",
-]
-    include(joinpath(ROOT, "src", f * ".jl"))
-end
 
 data = read_evrptw_instance(
     "016_08_small_01", 10, 1;

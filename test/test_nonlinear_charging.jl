@@ -2,8 +2,7 @@
 # Run from the repo root: julia --project=. test/test_nonlinear_charging.jl
 
 using Test
-
-include(joinpath(@__DIR__, "..", "src", "nonlinear_charging.jl"))
+using ElectricRouting
 
 # Concave piecewise-linear charging function: slopes 5.2, 3.4, 1.5 on
 # time intervals of length 2, 5, 3 (breakpoints at t = 0, 2, 7, 10).
