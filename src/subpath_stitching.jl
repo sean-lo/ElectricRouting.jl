@@ -213,64 +213,76 @@ function compute_new_subpath(
         return (false, current_subpath)
     end
 
-    # Create new subpath
-    new_subpath = copy(current_subpath)
-
-    # Time windows feasibility
+    # Time, charge and load, computed before copying the label so that
+    # infeasible extensions allocate nothing
+    t_ij = data.t[current_node, next_node]
     if settings.use_time_windows
         ## time_end_earliest
-        new_subpath.time_end_earliest = max(
-            new_subpath.time_end_earliest + data.t[current_node, next_node], 
+        time_end_earliest = max(
+            current_subpath.time_end_earliest + t_ij,
             data.α[next_node],
         )
-        if new_subpath.time_end_earliest > data.β[next_node]
+        if time_end_earliest > data.β[next_node]
             return (false, current_subpath)
         end
-        if new_subpath.time_end_earliest + graph.min_t[next_node] > data.T
+        if time_end_earliest + graph.min_t[next_node] > data.T
             return (false, current_subpath)
         end
 
         ## time_start_latest
-        new_subpath.time_taken += data.t[current_node, next_node]
-        new_subpath.time_start_latest = min(
-            new_subpath.time_start_latest,
-            data.β[next_node] - new_subpath.time_taken,
+        time_taken = current_subpath.time_taken + t_ij
+        time_start_latest = min(
+            current_subpath.time_start_latest,
+            data.β[next_node] - time_taken,
         )
-        if new_subpath.time_start_latest < 0
+        if time_start_latest < 0
             return (false, current_subpath)
         end
         # breakpoints
-        new_subpath.P = min(
-            new_subpath.time_start_latest,
-            new_subpath.time_end_earliest - new_subpath.time_taken
+        P = min(
+            time_start_latest,
+            time_end_earliest - time_taken
         )
-        new_subpath.Q = max(
-            new_subpath.time_end_earliest - new_subpath.time_start_latest,
-            new_subpath.time_taken,
+        Q = max(
+            time_end_earliest - time_start_latest,
+            time_taken,
         )
     else
-        new_subpath.time_end_earliest += data.t[current_node, next_node]
-        if new_subpath.time_end_earliest + graph.min_t[next_node] > data.T
+        time_end_earliest = current_subpath.time_end_earliest + t_ij
+        if time_end_earliest + graph.min_t[next_node] > data.T
             return (false, current_subpath)
         end
-        new_subpath.time_taken += data.t[current_node, next_node]
+        time_taken = current_subpath.time_taken + t_ij
+        time_start_latest = current_subpath.time_start_latest
         # breakpoints
-        new_subpath.Q = new_subpath.time_end_earliest
+        P = current_subpath.P
+        Q = time_end_earliest
     end
-    
+
     # charge feasibility
-    new_subpath.charge_taken += data.q[current_node, next_node]
-    if new_subpath.charge_taken + graph.min_q[next_node] > data.B
+    charge_taken = current_subpath.charge_taken + data.q[current_node, next_node]
+    if charge_taken + graph.min_q[next_node] > data.B
         return (false, current_subpath)
     end
 
     # load feasibility
+    load = current_subpath.load
     if settings.use_load
-        new_subpath.load += data.d[next_node]
-        if new_subpath.load > data.C
+        load += data.d[next_node]
+        if load > data.C
             return (false, current_subpath)
         end
     end
+
+    # The extension is feasible: create the new subpath
+    new_subpath = copy(current_subpath)
+    new_subpath.time_end_earliest = time_end_earliest
+    new_subpath.time_taken = time_taken
+    new_subpath.time_start_latest = time_start_latest
+    new_subpath.P = P
+    new_subpath.Q = Q
+    new_subpath.charge_taken = charge_taken
+    new_subpath.load = load
 
     # modified costs
     new_subpath.cost += modified_costs[current_node, next_node]

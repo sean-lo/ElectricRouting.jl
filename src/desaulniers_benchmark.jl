@@ -103,8 +103,6 @@ function compute_new_bpath(
         return (false, current_path)
     end
 
-    
-
     # load feasibility
     if settings.use_load
         @debug "  Current load: $(current_path.load), next customer load: $(data.d[next_node]), Capacity: $(data.C)"
@@ -114,23 +112,21 @@ function compute_new_bpath(
         end
     end
 
-
-    new_path = copy(current_path)
-    push!(new_path.nodes, next_node)
-    if next_node in data.N_charging
-        new_path.recharged += 1
-    end
-
+    # Time and charge resources, computed before copying the label so that
+    # infeasible extensions allocate nothing
+    t_ij = data.t[current_node, next_node]
+    q_ij = data.q[current_node, next_node]
+    at_station = current_node in data.N_charging
     @debug "  Time windows: [$(data.α[next_node]), $(data.β[next_node])]"
     @debug "  current_path.time_mincharge: $(current_path.time_mincharge)"
     @debug "  current_path.time_maxcharge: $(current_path.time_maxcharge)"
-    @debug "  data.t[current_node, next_node]: $(data.t[current_node,next_node])"
+    @debug "  data.t[current_node, next_node]: $t_ij"
 
-    if current_node in data.N_charging
+    if at_station
         slack = max(
             0,
             min(
-                data.α[next_node] - current_path.time_mincharge - data.t[current_node,next_node],
+                data.α[next_node] - current_path.time_mincharge - t_ij,
                 current_path.time_maxrecharge,
             )
         )
@@ -138,16 +134,15 @@ function compute_new_bpath(
         slack = max(
             0,
             min(
-                data.α[next_node] - current_path.time_mincharge - data.t[current_node,next_node],
+                data.α[next_node] - current_path.time_mincharge - t_ij,
                 current_path.time_maxcharge - current_path.time_mincharge,
             )
         )
     end
     @debug "  slack: $slack"
-    push!(new_path.slacks, slack)
 
     @debug "  current_path.time_maxrecharge: $(current_path.time_maxrecharge)"
-    @debug "  data.q[current_node, next_node]: $(data.q[current_node,next_node])"
+    @debug "  data.q[current_node, next_node]: $q_ij"
 
     excess = max(
         0,
@@ -155,74 +150,77 @@ function compute_new_bpath(
             0,
             current_path.time_maxrecharge - slack,
         )
-        - (data.B - data.q[current_node,next_node]),
+        - (data.B - q_ij),
     )
     @debug "  excess: $excess"
-    push!(new_path.excesses, excess)
 
-    new_path.time_mincharge = max(
+    time_mincharge = max(
         data.α[next_node],
-        current_path.time_mincharge + data.t[current_node,next_node]
+        current_path.time_mincharge + t_ij
     )
     if current_path.recharged > 0
-        new_path.time_mincharge += excess
+        time_mincharge += excess
     end
-    @debug "  new_path.time_mincharge: $(new_path.time_mincharge)"
+    @debug "  time_mincharge: $time_mincharge"
 
-    if current_node in data.N_charging
-        new_path.time_maxcharge = min(
+    if at_station
+        time_maxcharge = min(
             data.β[next_node],
             max(
                 data.α[next_node],
-                current_path.time_mincharge + current_path.time_maxrecharge 
-                + data.t[current_node,next_node],
+                current_path.time_mincharge + current_path.time_maxrecharge + t_ij,
             )
         )
     else
-        new_path.time_maxcharge = min(
+        time_maxcharge = min(
             data.β[next_node],
             max(
                 data.α[next_node],
-                current_path.time_maxcharge 
-                + data.t[current_node,next_node],
+                current_path.time_maxcharge + t_ij,
             )
         )
     end
-    @debug "  new_path.time_maxcharge: $(new_path.time_maxcharge)"
+    @debug "  time_maxcharge: $time_maxcharge"
 
     # Feasibility check
-    if new_path.time_mincharge > data.β[next_node] + TIME_CHARGE_TOL
-        @debug "  Infeasible due to time windows (after update):"
-        @debug "    new_path.time_mincharge: $(new_path.time_mincharge)"
-        @debug "    data.β[next_node]: $(data.β[next_node])"
+    if time_mincharge > data.β[next_node] + TIME_CHARGE_TOL
+        @debug "  Infeasible due to time windows (after update): $time_mincharge > $(data.β[next_node])"
         return (false, current_path)
     end
-    if new_path.time_mincharge > new_path.time_maxcharge + TIME_CHARGE_TOL
-        @debug "  Infeasible due to time windows (after update):"
-        @debug "    new_path.time_mincharge: $(new_path.time_mincharge)"
-        @debug "    new_path.time_maxcharge: $(new_path.time_maxcharge)"
+    if time_mincharge > time_maxcharge + TIME_CHARGE_TOL
+        @debug "  Infeasible due to time windows (after update): $time_mincharge > $time_maxcharge"
         return (false, current_path)
     end
 
     if current_path.recharged == 0
-        new_path.time_maxrecharge = current_path.time_maxrecharge + data.q[current_node,next_node]
-        if new_path.time_maxrecharge > data.B + TIME_CHARGE_TOL
-            @debug "  Infeasible due to battery limits:"
-            @debug "    new_path.time_maxrecharge: $(new_path.time_maxrecharge)"
+        time_maxrecharge = current_path.time_maxrecharge + q_ij
+        if time_maxrecharge > data.B + TIME_CHARGE_TOL
+            @debug "  Infeasible due to battery limits: $time_maxrecharge"
             return (false, current_path)
         end
     else
-        new_path.time_maxrecharge = min(
+        time_maxrecharge = min(
             data.B,
             max(
                 0,
                 current_path.time_maxrecharge - slack,
             )
-            + data.q[current_node, next_node]
+            + q_ij
         )
     end
-    @debug "  new_path.time_maxrecharge: $(new_path.time_maxrecharge)"
+    @debug "  time_maxrecharge: $time_maxrecharge"
 
+    # The extension is feasible: create the new label
+    new_path = copy(current_path)
+    push!(new_path.nodes, next_node)
+    if next_node in data.N_charging
+        new_path.recharged += 1
+    end
+    push!(new_path.slacks, slack)
+    push!(new_path.excesses, excess)
+    new_path.time_mincharge = time_mincharge
+    new_path.time_maxcharge = time_maxcharge
+    new_path.time_maxrecharge = time_maxrecharge
 
     @debug "  modified_costs[current_node,next_node]: $(modified_costs[current_node,next_node])"
     new_path.cost += modified_costs[current_node,next_node]
