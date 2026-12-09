@@ -1470,6 +1470,21 @@ function update_cut_labels!(
 end
 
 """
+    concat_cut_cost(l1::Label, l2::Label, cuts)
+
+Change in reduced cost from the cut duals when two partial paths with
+disjoint visits, with cut states `l1` and `l2`, are joined: each SR3 cut
+with an odd count of visits in both halves gets one more multiple of its
+dual than the halves paid. It is added to `l1.cost + l2.cost`, and is never
+negative (SR3 duals are nonpositive).
+"""
+concat_cut_cost(::Label, ::Label, ::NoCuts) = 0.0
+
+concat_cut_cost(l1::Label, l2::Label, cuts::SR3Cuts) = -sum_over_set_bits(
+    cuts.vals, &, l1.cut_flabels, l2.cut_flabels,
+)
+
+"""
     cost_dominates(l1::Label, l2::Label, cuts)
 
 Reduced-cost part of the dominance test: whether `l1`'s reduced cost, plus the

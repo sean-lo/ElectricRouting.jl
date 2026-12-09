@@ -537,7 +537,7 @@ function update_cut_labels!(
     cuts::SR3Cuts,
 )
     # Update reduced cost
-    new_path.cost -= sum_over_set_bits(cuts.vals, &, new_path.cut_flabels, s.cut_flabels)
+    new_path.cost += concat_cut_cost(new_path, s, cuts)
     # Update cut labels
     new_path.cut_flabels .⊻= s.cut_flabels
     return
