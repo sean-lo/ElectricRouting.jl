@@ -376,10 +376,6 @@ function min_reduced_costs(
     )
 end
 
-function solve_pricing_problem(::Bidirectional, args...; kwargs...)
-    error("Bidirectional labeling is not implemented yet.")
-end
-
 """
     ExplorationMethod
 
@@ -1548,6 +1544,23 @@ function bitvector_dominates(
         end
     end
     return true
+end
+
+"""
+    bitvectors_intersect(a::BitVector, b::BitVector)
+
+Whether `a` and `b` have a set bit in common, tested chunk by chunk without
+allocating.
+"""
+@inline function bitvectors_intersect(a::BitVector, b::BitVector)
+    a_chunks = a.chunks
+    b_chunks = b.chunks
+    @inbounds for k in eachindex(a_chunks)
+        if a_chunks[k] & b_chunks[k] != 0
+            return true
+        end
+    end
+    return false
 end
 
 """

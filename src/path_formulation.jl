@@ -1051,7 +1051,8 @@ end
 function parse_pricing_method(method::String)
     method == "ours" && return SubpathStitching()
     method == "benchmark" && return Monodirectional()
-    throw(ArgumentError("Unknown method \"$method\": expected \"ours\" or \"benchmark\"."))
+    method == "benchmark_bidirectional" && return Bidirectional()
+    throw(ArgumentError("Unknown method \"$method\": expected \"ours\", \"benchmark\" or \"benchmark_bidirectional\"."))
 end
 
 function parse_exploration_method(method::String)

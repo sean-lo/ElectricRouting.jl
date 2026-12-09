@@ -1,10 +1,10 @@
-# Regression check for refactors: runs small multidepot instances through both
+# Regression check for refactors: runs small multidepot instances through all
 # pricing methods and checks invariants that must hold for any correct
 # implementation, plus (optionally) exact agreement with a frozen baseline.
 #
 # Always checked (failure = bug):
 #   1. First-round CGLP objective (initial ng-relaxation, no cuts) equals the
-#      baseline and is the same for both methods. It is the optimum of a fixed
+#      baseline and is the same for all methods. It is the optimum of a fixed
 #      LP, so it does not depend on column order or the pricing method.
 #   2. If CG converged (exact pricing): final CGLP ≤ best known solution (BKS)
 #      in data/evrptw_multidepot/Solutions. BKS routes are elementary, so they
@@ -36,7 +36,7 @@ const INSTANCES = [
     "016_08_small_01", "016_08_small_02", "016_08_small_03",
     "016_08_big_01", "016_08_big_02", "016_08_big_03",
 ]
-const METHODS = ["ours", "benchmark"]
+const METHODS = ["ours", "benchmark", "benchmark_bidirectional"]
 const RTOL = 1e-6
 
 # Settings of experiments/multidepot/03a, which produced data/evrptw_multidepot/Solutions
@@ -136,9 +136,9 @@ function main(args)
         if !isapprox(r["LP_first"], b["LP_first"]; rtol = RTOL)
             push!(failed, "$key: LP_first = $(r["LP_first"]), baseline $(b["LP_first"])")
         end
-        other = results["$(instance)/$(method == "ours" ? "benchmark" : "ours")"]
-        if method == "ours" && !isapprox(r["LP_first"], other["LP_first"]; rtol = RTOL)
-            push!(failed, "$instance: LP_first differs between methods: $(r["LP_first"]) vs $(other["LP_first"])")
+        ours = results["$(instance)/ours"]
+        if method != "ours" && !isapprox(r["LP_first"], ours["LP_first"]; rtol = RTOL)
+            push!(failed, "$key: LP_first = $(r["LP_first"]) differs from ours: $(ours["LP_first"])")
         end
         # 2. valid lower bound
         if r["CG_converged"] && r["LP_final"] > bks * (1 + RTOL)
