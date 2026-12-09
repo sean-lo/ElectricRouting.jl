@@ -10,10 +10,25 @@ A label carries `f`, the earliest departure time from its last node as a
 function of the state of charge y (a nondecreasing `PiecewiseLinearFunction`
 on [0, y_max]), and extends it with the forward recursion (5)-(9) of the
 paper: `shift`, `clamp_time_window_forward` and `charge_envelope_forward`, as
-`check_path_feasibility` does. Dominance is condition (25) (`pwl_dominates`)
-together with cost, load and ng-route resources.
+`check_path_feasibility` does. Recharging is decided when the label is
+converted: `convert_npath_label_to_path` rebuilds a schedule from the route.
+Dominance is condition (25) (`pwl_dominates`) together with cost, load and
+ng-route resources. Charge is measured in linear-charging-time units, as
+everywhere in the code.
 """
 
+"""
+    NPathLabel
+
+Path label of Nafstad et al. (2025) for nonlinear charging, from the start
+node through `nodes`:
+- `cost`: reduced cost, including the cut duals;
+- `f`: earliest departure time from the last node as a function of the state
+  of charge y on [0, y_max] (after charging, at a station), nondecreasing;
+  `f(0)` is the earliest departure time and `y_max` the largest charge the
+  vehicle can leave with;
+- `load`, `ng_fset` (ng-route memory), `cut_flabels` (SR3 cut states).
+"""
 Base.@kwdef mutable struct NPathLabel <: Label
     cost::Float64
     nodes::Vector{Int}
@@ -53,6 +68,12 @@ const NPATH_VKEY_TYPE = Tuple{
     Vector{Int},
 }
 
+"""
+    create_new_npath_label(starting_node, data; n_cuts = 0)
+
+The label of the empty path at `starting_node`: zero cost and load, departure
+at α[starting_node] with any state of charge up to a full battery.
+"""
 function create_new_npath_label(
     starting_node::Int,
     data::EVRPData,
@@ -61,7 +82,6 @@ function create_new_npath_label(
 )
     ng_fset = falses(data.n_nodes)
     ng_fset[starting_node] = true
-    # Leave at α with any state of charge up to B
     α = Float64(data.α[starting_node])
     return NPathLabel(
         cost = 0.0,
@@ -100,6 +120,14 @@ function extend_npath_time_charge(
     return f
 end
 
+"""
+    compute_new_npath(current_path, data, modified_costs, G, current_node, next_node, settings, ng_neighborhoods, cuts)
+
+Extend `current_path`, at `current_node`, along arc `(current_node,
+next_node)`. Returns `(true, new_label)`, or `(false, current_path)` if the
+extension violates the ng-route memory, the capacity, a time window or the
+battery capacity; the label is copied only when the extension is feasible.
+"""
 function compute_new_npath(
     current_path::NPathLabel,
     data::EVRPData,
@@ -143,6 +171,14 @@ function compute_new_npath(
     return (true, new_path)
 end
 
+"""
+    npath_dominates(p1, p2, settings, cuts)
+
+Whether `p1` dominates `p2` (both at the same node): no larger reduced cost
+(cut-aware), load and ng-route memory, and f₁ ≤ f₂ wherever f₂ is defined
+(condition (25) of Nafstad et al. 2025, `pwl_dominates`). Cheaper tests come
+first.
+"""
 function npath_dominates(
     p1::NPathLabel,
     p2::NPathLabel,
@@ -163,7 +199,7 @@ function npath_dominates(
     if !bitvector_dominates(p1.ng_fset, p2.ng_fset)
         return false
     end
-    # Time and charge: condition (25)
+    # Time and charge
     return pwl_dominates(p1.f, p2.f)
 end
 
@@ -172,8 +208,9 @@ end
 
 Extension of nonlinear-charging path labels along graph arcs, for
 `label_setting!`. `G` is the time needed to charge from empty to each state of
-charge. Labels whose earliest departure `f(0)` exceeds `time_threshold` are
-kept but not extended (`Inf` for monodirectional labeling).
+charge. Labels whose earliest time `f(0)` exceeds `time_threshold` are kept
+but not extended (the midpoint of bidirectional labeling; `Inf` for
+monodirectional labeling).
 """
 struct NPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     data::EVRPData
@@ -200,6 +237,13 @@ keep_extending(ext::NPathExtension, node::Int, p::NPathLabel) = (
     && p.f.ys[1] ≤ ext.time_threshold
 )
 
+"""
+    generate_npath_labels_from_node(data, graph, modified_costs, G, starting_node, settings, ng_neighborhoods, cuts; ...)
+
+Labeling from `starting_node`: the nondominated labels at each node, as
+`(timed_out, labels)` with `labels[node]` sorted by reduced cost. Labels at
+depots, and labels beyond `time_threshold`, are not extended.
+"""
 function generate_npath_labels_from_node(
     data::EVRPData,
     graph::EVRPGraph,
@@ -238,6 +282,13 @@ function generate_npath_labels_from_node(
     return (timed_out, path_labels)
 end
 
+"""
+    generate_npath_labels_all(data, graph, modified_costs, G, settings, ng_neighborhoods, cuts; ...)
+
+Monodirectional labeling from every depot. Returns `(timed_out, time taken,
+labels)` with `labels[start_depot][end_depot]` the nondominated labels of
+complete routes; the empty route at a depot has nodes `[depot, depot]`.
+"""
 function generate_npath_labels_all(
     data::EVRPData,
     graph::EVRPGraph,
@@ -294,6 +345,34 @@ function generate_npath_labels_all(
     end
 
     return (false, time() - start_time, all_path_labels)
+end
+
+"""
+    get_negative_npath_labels(path_labels)
+
+The labels of complete routes, `path_labels[start_depot][end_depot]`, with
+negative reduced cost (below -1e-3 per arc), as `(reduced cost, label)`.
+"""
+function get_negative_npath_labels(
+    path_labels::Dict{
+        Int,
+        Dict{
+            Int,
+            SortedDict{
+                NPATH_VKEY_TYPE,
+                NPathLabel,
+                Base.Order.ForwardOrdering,
+            },
+        },
+    },
+)
+    return Tuple{Float64, NPathLabel}[
+        (path_label.cost, path_label)
+        for depot_labels in values(path_labels)
+        for bucket in values(depot_labels)
+        for path_label in values(bucket)
+        if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
+    ]
 end
 
 """
@@ -369,7 +448,7 @@ never has less charge than the one the targets come from, so it is feasible.
 function convert_npath_label_to_path(
     path_label::NPathLabel,
     data::EVRPData,
-    settings::ProblemSettings,
+    settings::ProblemSettings{<:PiecewiseLinearIncreasingConcaveFunction},
 )
     nodes = path_label.nodes
     G = PiecewiseLinearFunction(invert(settings.charging_function), data.B)
@@ -446,6 +525,33 @@ function convert_npath_label_to_path(
     return p
 end
 
+"""
+    get_paths_from_negative_npath_labels(data, settings, path_labels)
+
+The `Path`s of the labels `path_labels`, given as `(reduced cost, label)`,
+keyed by their start and end states.
+"""
+function get_paths_from_negative_npath_labels(
+    data::EVRPData,
+    settings::ProblemSettings,
+    path_labels::Vector{Tuple{Float64, NPathLabel}},
+)
+    generated_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+    for (c, path_label) in path_labels
+        p = convert_npath_label_to_path(path_label, data, settings)
+        add_path_to_generated_paths!(generated_paths, c, p)
+    end
+    return generated_paths
+end
+
+"""
+    solve_pricing_problem(::Monodirectional, data, graph, settings, modified_costs, λ; ...)
+
+Monodirectional labeling of Nafstad et al. (2025) for nonlinear charging:
+forward labels from each start depot, extended until they reach a depot.
+Returns the routes with negative reduced cost among the nondominated labels
+at the end depots.
+"""
 function solve_pricing_problem(
     ::Monodirectional,
     data::EVRPData,
@@ -487,20 +593,13 @@ function solve_pricing_problem(
         )
     end
 
-    generated_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
-    n_negative = 0
-    for depot_labels in values(path_labels), bucket in values(depot_labels), path_label in values(bucket)
-        if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
-            n_negative += 1
-            p = convert_npath_label_to_path(path_label, data, settings)
-            add_path_to_generated_paths!(generated_paths, path_label.cost, p)
-        end
-    end
+    negative_path_labels = get_negative_npath_labels(path_labels)
+    generated_paths = get_paths_from_negative_npath_labels(data, settings, negative_path_labels)
 
     return PricingResult(
         false, # timed_out
         generated_paths,
-        n_negative,
+        length(negative_path_labels),
         0.0, # subpath_labels_time
         path_labels_time,
         min_reduced_costs(path_labels),
@@ -515,7 +614,12 @@ earliest departure function `f`: f(0) of the label extended along `(i, j)`,
 since charging at `j` does not change the earliest time. `Inf` if the arc is
 infeasible.
 """
-@inline function npath_earliest_arrival(f::PiecewiseLinearFunction, data::EVRPData, i::Int, j::Int)
+@inline function npath_earliest_arrival(
+    f::PiecewiseLinearFunction,
+    data::EVRPData,
+    i::Int,
+    j::Int,
+)
     q = data.q[i, j]
     if f.xs[end] < q - TIME_CHARGE_TOL
         return Inf
@@ -529,14 +633,20 @@ end
 
 Join forward labels `fwd_labels[start_depot][i]` with labels of the reversed
 instance (under the reflected charging-time function) `bwd_labels[end_depot][j]`
-along arcs `(i, j)` of `graph`, as `merge_bpath_labels` does for linear
-charging: each route is joined once, at the arc where its forward labels pass
-`time_threshold` (or at its last arc), and each forward label gives its
-cheapest joined route. The time and charge test is `min_join_time`: some
-arrival charge at `j` must fit both halves.
+along arcs `(i, j)` of `graph`, into routes from a start depot to an end
+depot. A backward label at `j` includes `j`, so joining along an arc counts
+every node once. A route is joined only at the arc where its forward labels
+pass `time_threshold` (or at its last arc), so each route is found once.
+Forward labels beyond the threshold were not extended and take no part. The
+time and charge test is `min_join_time`: some arrival charge at `j` must fit
+both halves.
 
-Returns the minimum reduced cost of the routes from each start depot (at most
-0) and the routes with negative reduced cost, as `(reduced cost, nodes)`.
+Returns the minimum reduced cost of the routes from each start depot (at
+most 0, the empty route), over all joined routes, and, for each forward
+label, its cheapest joined route if that has negative reduced cost, as
+`(reduced cost, nodes)`. Returning every joined route would give far more
+columns than monodirectional labeling, whose labels at the end depot are
+pruned by dominance.
 """
 function merge_npath_labels(
     data::EVRPData,
@@ -672,10 +782,10 @@ with backward labels computed as forward labels of the reversed instance
 (`reverse_data`, `reverse_graph`, transposed modified costs) under the
 reflected charging-time function (`reflect_charging_time`). Forward labels
 from each start depot are extended while their earliest time f(0) is at most
-the midpoint T/2, reversed labels from each end depot while theirs is at
-most -T/2. They are joined by `merge_npath_labels`, and each route with
-negative reduced cost is rebuilt forward by `replay_npath`, which checks its
-feasibility and reduced cost.
+the midpoint T/2, reversed labels from each end depot while their earliest
+reversed time is at most -T/2. They are joined by `merge_npath_labels`, and
+each route with negative reduced cost is rebuilt forward by `replay_npath`,
+which checks its feasibility and reduced cost.
 """
 function solve_pricing_problem(
     ::Bidirectional,
@@ -750,19 +860,20 @@ function solve_pricing_problem(
     )
     path_labels_time = round(time() - start_time, digits=3)
 
-    generated_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+    negative_path_labels = Tuple{Float64, NPathLabel}[]
     for (cost, nodes) in routes
         p = replay_npath(nodes, data, modified_costs, G, settings, ng_neighborhoods, cuts)
         if !isapprox(p.cost, cost; rtol = 1e-9, atol = 1e-6)
             error("Route $nodes: reduced cost $(p.cost) when rebuilt, $cost when joined.")
         end
-        add_path_to_generated_paths!(generated_paths, p.cost, convert_npath_label_to_path(p, data, settings))
+        push!(negative_path_labels, (p.cost, p))
     end
+    generated_paths = get_paths_from_negative_npath_labels(data, settings, negative_path_labels)
 
     return PricingResult(
         false, # timed_out
         generated_paths,
-        length(routes),
+        length(negative_path_labels),
         0.0, # subpath_labels_time
         path_labels_time,
         min_reduced_cost,

@@ -1,3 +1,39 @@
+"""
+Path-based labeling for linear charging, after Desaulniers, Errico, Irnich &
+Schneider (2016), Section 4.1.2 (EVRPTW with multiple partial recharges): the
+benchmark for methods `"monodirectional"` and `"bidirectional"` when charging
+is linear (`ProblemSettings{LinearCharging}`). With a concave charging
+function these methods follow Nafstad, Desaulniers & Stålhane (2025), in
+`nafstad_benchmark.jl`.
+
+A label carries the resources T^tMin, T^tMax, T^rtMax and T^rch of the paper
+and extends them with its resource extension functions (7)
+(`extend_bpath_time_charge`). Recharging is decided a posteriori: the label
+records, for each arc, the recharging time added at the last station visited
+(slack and excess), from which `convert_bpath_label_to_path` rebuilds the
+schedule. Dominance compares the three time resources together with cost,
+load and ng-route resources. Under linear charging, charge is measured in
+time units (one unit of charge per unit of time).
+"""
+
+"""
+    BPathLabel
+
+Path label of Desaulniers et al. (2016) for linear charging, from the start
+node through `nodes`:
+- `cost`: reduced cost, including the cut duals;
+- `excesses`, `slacks`: for each arc, the recharging time added at the last
+  station visited before it, to have enough charge (X_ij) and while waiting
+  for a time window (S_ij);
+- `recharged`: number of stations visited (T^rch; only whether it is 0 matters);
+- `time_mincharge`: earliest service start time at the last node (T^tMin);
+- `time_maxcharge`: earliest service start time at the last node if the
+  vehicle recharges as much as possible at the last station (T^tMax);
+- `time_maxrecharge`: maximum recharging time that the rest of the route may
+  still ask of the last station (T^rtMax), or, before any station, the charge
+  used so far;
+- `load`, `ng_fset` (ng-route memory), `cut_flabels` (SR3 cut states).
+"""
 Base.@kwdef mutable struct BPathLabel <: Label
     cost::Float64
     nodes::Vector{Int}
@@ -30,7 +66,7 @@ Base.copy(p::BPathLabel) = BPathLabel(
 get_vkey(p::BPathLabel) = (
     # Necessary for sorting purposes
     p.cost,
-    # Helpful for sorting purposes
+    # Helpful for sorting purposes: the three time resources compared by dominance
     p.time_mincharge,
     p.time_mincharge + p.time_maxrecharge,
     p.time_mincharge + p.time_maxrecharge - p.time_maxcharge,
@@ -41,47 +77,41 @@ get_vkey(p::BPathLabel) = (
 
 const BPATH_VKEY_TYPE = Tuple{
     Float64,
-    Float64, 
-    Float64, 
+    Float64,
+    Float64,
     Float64,
     Int,
     Vector{Int},
 }
 
+"""
+    create_new_bpath_label(starting_node, data; n_cuts = 0)
+
+The label of the empty path at `starting_node`: zero cost and load, service
+starting at α[starting_node] with a full battery and no station visited.
+"""
 function create_new_bpath_label(
     starting_node::Int,
     data::EVRPData,
     ;
     n_cuts::Int = 0,
 )
-
     ng_fset = falses(data.n_nodes)
     ng_fset[starting_node] = true
-
+    α = Float64(data.α[starting_node])
     return BPathLabel(
         cost = 0.0,
         nodes = [starting_node],
         excesses = Float64[],
         slacks = Float64[],
         recharged = 0,
-        time_mincharge = Float64(data.α[starting_node]),
-        time_maxcharge = Float64(data.α[starting_node]),
+        time_mincharge = α,
+        time_maxcharge = α,
         time_maxrecharge = 0.0,
         load = 0,
         ng_fset = ng_fset,
         cut_flabels = falses(n_cuts),
     )
-end
-
-
-function update_path_ngroute!(
-    new_path::BPathLabel,
-    next_node::Int,
-    ng_neighborhoods::BitMatrix
-)
-    # update forward ng-set
-    ngroute_update_fset!(new_path, next_node, ng_neighborhoods)
-    return 
 end
 
 """
@@ -112,6 +142,7 @@ slack and excess used to rebuild the schedule; it allocates nothing.
     q_ij = data.q[current_node, next_node]
     at_station = current_node in data.N_charging
 
+    # Recharging time that fits in the wait for the time window at next_node
     if at_station
         slack = max(
             0,
@@ -130,7 +161,7 @@ slack and excess used to rebuild the schedule; it allocates nothing.
         )
     end
 
-
+    # Recharging time to add so that the battery suffices
     excess = max(
         0,
         max(
@@ -166,7 +197,7 @@ slack and excess used to rebuild the schedule; it allocates nothing.
         )
     end
 
-    # Feasibility check
+    # Time windows
     if time_mincharge > data.β[next_node] + TIME_CHARGE_TOL
         return infeasible
     end
@@ -174,6 +205,7 @@ slack and excess used to rebuild the schedule; it allocates nothing.
         return infeasible
     end
 
+    # Battery capacity
     if p.recharged == 0
         time_maxrecharge = p.time_maxrecharge + q_ij
         if time_maxrecharge > data.B + TIME_CHARGE_TOL
@@ -200,10 +232,17 @@ slack and excess used to rebuild the schedule; it allocates nothing.
     )
 end
 
+"""
+    compute_new_bpath(current_path, data, modified_costs, current_node, next_node, settings, ng_neighborhoods, cuts)
+
+Extend `current_path`, at `current_node`, along arc `(current_node,
+next_node)`. Returns `(true, new_label)`, or `(false, current_path)` if the
+extension violates the ng-route memory, the capacity, a time window or the
+battery capacity; the label is copied only when the extension is feasible.
+"""
 function compute_new_bpath(
     current_path::BPathLabel,
     data::EVRPData,
-    graph::EVRPGraph,
     modified_costs::Matrix{Float64},
     current_node::Int,
     next_node::Int,
@@ -211,7 +250,6 @@ function compute_new_bpath(
     ng_neighborhoods::BitMatrix,
     cuts::CutFamily,
 )
-
     # customer service
     if current_path.ng_fset[next_node]
         return (false, current_path)
@@ -224,8 +262,7 @@ function compute_new_bpath(
         end
     end
 
-    # Time and charge, computed before copying the label so that infeasible
-    # extensions allocate nothing
+    # Time and charge, before copying the label
     tc = extend_bpath_time_charge(current_path, data, current_node, next_node)
     if !tc.feasible
         return (false, current_path)
@@ -242,23 +279,24 @@ function compute_new_bpath(
     new_path.time_mincharge = tc.time_mincharge
     new_path.time_maxcharge = tc.time_maxcharge
     new_path.time_maxrecharge = tc.time_maxrecharge
-
-    new_path.cost += modified_costs[current_node,next_node]
-
-    # Load
+    new_path.cost += modified_costs[current_node, next_node]
     if settings.use_load
         new_path.load += data.d[next_node]
     end
-
-    # Customer service
-    update_path_ngroute!(new_path, next_node, ng_neighborhoods)
-
-    # Cuts
+    ngroute_update_fset!(new_path, next_node, ng_neighborhoods)
     update_cut_labels!(new_path, next_node, cuts)
 
     return (true, new_path)
 end
 
+"""
+    bpath_dominates(p1, p2, settings, cuts)
+
+Whether `p1` dominates `p2` (both at the same node): no larger reduced cost
+(cut-aware), load and ng-route memory, and no larger T^tMin, T^tMin + T^rtMax
+and T^tMin + T^rtMax - T^tMax (Desaulniers et al. 2016, Section 4.1.2).
+Cheaper tests come first.
+"""
 function bpath_dominates(
     p1::BPathLabel,
     p2::BPathLabel,
@@ -269,8 +307,13 @@ function bpath_dominates(
     if !cost_dominates(p1, p2, cuts)
         return false
     end
-
-    # Time windows
+    # Load
+    if settings.use_load
+        if p1.load > p2.load
+            return false
+        end
+    end
+    # Time and charge
     if p1.time_mincharge > p2.time_mincharge + TIME_CHARGE_TOL
         return false
     end
@@ -283,17 +326,9 @@ function bpath_dominates(
     if (
         p1.time_mincharge + p1.time_maxrecharge - p1.time_maxcharge
         > p2.time_mincharge + p2.time_maxrecharge - p2.time_maxcharge + TIME_CHARGE_TOL
-    ) 
+    )
         return false
     end
-
-    # Load
-    if settings.use_load
-        if p1.load > p2.load
-            return false
-        end
-    end
-
     # ng-route resources
     return bitvector_dominates(p1.ng_fset, p2.ng_fset)
 end
@@ -301,10 +336,10 @@ end
 """
     BPathExtension
 
-Extension of benchmark path labels along graph arcs, for `label_setting!`.
-Labels whose `time_mincharge` exceeds `time_threshold` are kept but not
-extended (the midpoint of bidirectional labeling; `Inf` for monodirectional
-labeling).
+Extension of linear-charging path labels along graph arcs, for
+`label_setting!`. Labels whose earliest time `time_mincharge` exceeds
+`time_threshold` are kept but not extended (the midpoint of bidirectional
+labeling; `Inf` for monodirectional labeling).
 """
 struct BPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     data::EVRPData
@@ -319,18 +354,25 @@ end
 label_successors(ext::BPathExtension, node::Int, ::BPathLabel) = setdiff(outneighbors(ext.graph.G, node), node)
 
 extend_label(ext::BPathExtension, p::BPathLabel, node::Int, next_node::Int) = compute_new_bpath(
-    p, ext.data, ext.graph, ext.modified_costs, node, next_node,
+    p, ext.data, ext.modified_costs, node, next_node,
     ext.settings, ext.ng_neighborhoods, ext.cuts,
 )
 
 label_dominates(ext::BPathExtension, p1::BPathLabel, p2::BPathLabel) = bpath_dominates(p1, p2, ext.settings, ext.cuts)
 
 keep_extending(ext::BPathExtension, node::Int, p::BPathLabel) = (
-    !(node in ext.data.N_depots) 
+    !(node in ext.data.N_depots)
     && p.time_mincharge ≤ ext.time_threshold
 )
 
-function generate_path_labels_from_node(
+"""
+    generate_bpath_labels_from_node(data, graph, modified_costs, starting_node, settings, ng_neighborhoods, cuts; ...)
+
+Labeling from `starting_node`: the nondominated labels at each node, as
+`(timed_out, labels)` with `labels[node]` sorted by reduced cost. Labels at
+depots, and labels beyond `time_threshold`, are not extended.
+"""
+function generate_bpath_labels_from_node(
     data::EVRPData,
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
@@ -343,10 +385,8 @@ function generate_path_labels_from_node(
     time_limit::Float64 = Inf,
     time_threshold::Float64 = Inf,
 )
-
     start_time = time()
 
-    # Initialize data structures
     path_labels = Dict(
         current_node => SortedDict{
             BPATH_VKEY_TYPE,
@@ -357,12 +397,7 @@ function generate_path_labels_from_node(
     )
     unexplored_states = new_unexplored_states(pricing_exploration_method, BPATH_VKEY_TYPE)
 
-    p = create_new_bpath_label(
-        starting_node,
-        data,
-        ;
-        n_cuts = num_cuts(cuts),
-    )
+    p = create_new_bpath_label(starting_node, data; n_cuts = num_cuts(cuts))
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
     add_state_to_unexplored_states!(unexplored_states, vkey)
@@ -372,10 +407,16 @@ function generate_path_labels_from_node(
         start_time = start_time, time_limit = time_limit,
     )
     return (timed_out, path_labels)
-
 end
 
-function generate_path_labels_all(
+"""
+    generate_bpath_labels_all(data, graph, modified_costs, settings, ng_neighborhoods, cuts; ...)
+
+Monodirectional labeling from every depot. Returns `(timed_out, time taken,
+labels)` with `labels[start_depot][end_depot]` the nondominated labels of
+complete routes; the empty route at a depot has nodes `[depot, depot]`.
+"""
+function generate_bpath_labels_all(
     data::EVRPData,
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
@@ -386,7 +427,6 @@ function generate_path_labels_all(
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
 )
-
     start_time = time()
 
     all_path_labels = Dict{
@@ -402,14 +442,9 @@ function generate_path_labels_all(
     }()
 
     for starting_node in data.N_depots
-        (timed_out, all_path_labels[starting_node]) = generate_path_labels_from_node(
-            data,
-            graph,
-            modified_costs,
-            starting_node,
-            settings,
-            ng_neighborhoods,
-            cuts,
+        (timed_out, all_path_labels[starting_node]) = generate_bpath_labels_from_node(
+            data, graph, modified_costs, starting_node,
+            settings, ng_neighborhoods, cuts,
             ;
             pricing_exploration_method = pricing_exploration_method,
             time_limit = time_limit - (time() - start_time),
@@ -419,17 +454,16 @@ function generate_path_labels_all(
         end
     end
 
-    # Cleanup
-    ## Remove paths that do not end at the depot
+    # Keep only the labels at depots
     for starting_node in data.N_depots
         for end_node in setdiff(data.N_nodes, data.N_depots)
             pop!(all_path_labels[starting_node], end_node)
         end
     end
 
-    ## Make sure that empty depot-to-depot paths have two nodes
+    # Empty depot-to-depot paths have two nodes
     for depot in data.N_depots
-        for (vkey, path) in all_path_labels[depot][depot]
+        for path in values(all_path_labels[depot][depot])
             if length(path.nodes) == 1
                 path.nodes = [depot, depot]
                 path.excesses = [0]
@@ -439,13 +473,19 @@ function generate_path_labels_all(
     end
 
     return (false, time() - start_time, all_path_labels)
-
 end
 
-function get_negative_path_labels_from_path_labels(
+"""
+    get_negative_bpath_labels(path_labels)
+
+The labels of complete routes, `path_labels[start_depot][end_depot]`, with
+negative reduced cost (below -1e-3 per arc), as `(reduced cost, label)`.
+"""
+function get_negative_bpath_labels(
     path_labels::Dict{
-        Int, Dict{
-            Int, 
+        Int,
+        Dict{
+            Int,
             SortedDict{
                 BPATH_VKEY_TYPE,
                 BPathLabel,
@@ -456,26 +496,25 @@ function get_negative_path_labels_from_path_labels(
 )
     return Tuple{Float64, BPathLabel}[
         (path_label.cost, path_label)
-        for (k, v) in pairs(path_labels)
-        for (k_, v_) in pairs(v)
-        for path_label in values(v_)
+        for depot_labels in values(path_labels)
+        for bucket in values(depot_labels)
+        for path_label in values(bucket)
         if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
     ]
 end
 
-function convert_path_label_to_path(
+"""
+    convert_bpath_label_to_path(path_label::BPathLabel, data, settings)
+
+Converts a `BPathLabel` into a `Path`, with the schedule the label records:
+start at time 0 with a full battery, and recharge at each station for the
+slacks and excesses of the arcs up to the next station.
+"""
+function convert_bpath_label_to_path(
     path_label::BPathLabel,
     data::EVRPData,
-    graph::EVRPGraph,
-    settings::ProblemSettings,
+    settings::ProblemSettings{LinearCharging},
 )
-    """
-    Converts a BPathLabel into a Path.
-    Checks that the path is feasible.
-    """
-    if !(settings.charging_function isa LinearCharging)
-        error("Nonlinear charging not yet supported in benchmark method.")
-    end
     p = Path(
         subpaths = Subpath[],
         charging_arcs = ChargingArc[],
@@ -487,7 +526,7 @@ function convert_path_label_to_path(
     current_subpath = Subpath(
         n_customers = data.n_customers,
         starting_node = path_label.nodes[1],
-        starting_time = 0, 
+        starting_time = 0,
         starting_charge = data.B,
     )
     i = path_label.nodes[1]
@@ -495,7 +534,7 @@ function convert_path_label_to_path(
         current_subpath.current_node = j
         push!(current_subpath.arcs, (i, j))
         current_subpath.starting_time += (e + s)
-        current_subpath.starting_charge += (e + s) 
+        current_subpath.starting_charge += (e + s)
         current_subpath.current_time += (data.t[i,j] + e + s)
         current_subpath.current_charge += (- data.q[i,j] + e + s)
         if settings.use_load
@@ -505,18 +544,15 @@ function convert_path_label_to_path(
             @assert - TIME_CHARGE_TOL <= current_subpath.current_charge <= data.B + TIME_CHARGE_TOL
             @assert - TIME_CHARGE_TOL <= current_subpath.current_time <= data.T + TIME_CHARGE_TOL
             push!(
-                states, 
-                (current_subpath.starting_node, current_subpath.starting_time, current_subpath.starting_charge), 
-                (current_subpath.current_node, current_subpath.current_time, current_subpath.current_charge), 
+                states,
+                (current_subpath.starting_node, current_subpath.starting_time, current_subpath.starting_charge),
+                (current_subpath.current_node, current_subpath.current_time, current_subpath.current_charge),
             )
-            push!(
-                p.subpaths,
-                current_subpath,
-            )
+            push!(p.subpaths, current_subpath)
             current_subpath = Subpath(
                 n_customers = data.n_customers,
                 starting_node = j,
-                starting_time = current_subpath.current_time, 
+                starting_time = current_subpath.current_time,
                 starting_charge = current_subpath.current_charge,
             )
         elseif j in data.N_customers
@@ -525,17 +561,14 @@ function convert_path_label_to_path(
         i = j
     end
     push!(
-        states, 
-        (current_subpath.starting_node, current_subpath.starting_time, current_subpath.starting_charge), 
-        (current_subpath.current_node, current_subpath.current_time, current_subpath.current_charge), 
+        states,
+        (current_subpath.starting_node, current_subpath.starting_time, current_subpath.starting_charge),
+        (current_subpath.current_node, current_subpath.current_time, current_subpath.current_charge),
     )
-    push!(
-        p.subpaths,
-        current_subpath,
-    )
+    push!(p.subpaths, current_subpath)
     for i in 1:(length(states)÷2)-1
         push!(
-            p.charging_arcs, 
+            p.charging_arcs,
             ChargingArc(
                 states[2*i][1],
                 states[2*i][2],
@@ -553,26 +586,33 @@ function convert_path_label_to_path(
     return p
 end
 
-function get_paths_from_negative_path_labels(
+"""
+    get_paths_from_negative_bpath_labels(data, settings, path_labels)
+
+The `Path`s of the labels `path_labels`, given as `(reduced cost, label)`,
+keyed by their start and end states.
+"""
+function get_paths_from_negative_bpath_labels(
     data::EVRPData,
-    graph::EVRPGraph,
     settings::ProblemSettings,
     path_labels::Vector{Tuple{Float64, BPathLabel}},
 )
-    generated_paths = Dict{
-        StatePair, 
-        Vector{Tuple{Float64, Path}},
-    }()
+    generated_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
     for (c, path_label) in path_labels
-        p = convert_path_label_to_path(
-            path_label, 
-            data, graph, settings,
-        )
+        p = convert_bpath_label_to_path(path_label, data, settings)
         add_path_to_generated_paths!(generated_paths, c, p)
     end
     return generated_paths
 end
 
+"""
+    solve_pricing_problem(::Monodirectional, data, graph, settings, modified_costs, λ; ...)
+
+Monodirectional labeling of Desaulniers et al. (2016, Section 4.1.2) for
+partial recharges with linear charging: forward labels from each start depot,
+extended until they reach a depot. Returns the routes with negative reduced
+cost among the nondominated labels at the end depots.
+"""
 function solve_pricing_problem(
     ::Monodirectional,
     data::EVRPData,
@@ -585,7 +625,6 @@ function solve_pricing_problem(
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
-
     start_time = time()
 
     # The labels read time windows from data
@@ -595,13 +634,9 @@ function solve_pricing_problem(
 
     cuts = prepare_cuts(λ, data.n_nodes)
 
-    (timed_out, path_labels_time, path_labels) = generate_path_labels_all(
-        data, 
-        graph,
-        modified_costs,
-        settings,
-        ng_neighborhoods,
-        cuts,
+    (timed_out, path_labels_time, path_labels) = generate_bpath_labels_all(
+        data, graph, modified_costs,
+        settings, ng_neighborhoods, cuts,
         ;
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
@@ -610,29 +645,21 @@ function solve_pricing_problem(
     if timed_out
         return PricingResult(
             true, # timed_out
-            Dict{
-                StatePair, 
-                Vector{Tuple{Float64, Path}},
-            }(),
+            Dict{StatePair, Vector{Tuple{Float64, Path}}}(),
             0, # n_negative_path_labels
             0.0, # subpath_labels_time
             path_labels_time,
             Dict{Int, Float64}(), # min_reduced_cost
         )
     end
-    
-    negative_path_labels = get_negative_path_labels_from_path_labels(path_labels)
-    negative_path_labels_count = length(negative_path_labels)
-    
-    generated_paths = get_paths_from_negative_path_labels(
-        data, graph, settings,
-        negative_path_labels,
-    )
+
+    negative_path_labels = get_negative_bpath_labels(path_labels)
+    generated_paths = get_paths_from_negative_bpath_labels(data, settings, negative_path_labels)
 
     return PricingResult(
         false, # timed_out
-        generated_paths, 
-        negative_path_labels_count, 
+        generated_paths,
+        length(negative_path_labels),
         0.0, # subpath_labels_time
         path_labels_time,
         min_reduced_costs(path_labels),
@@ -678,7 +705,8 @@ routes from a start depot to an end depot. A backward label at `j` includes
 `j`, so joining along an arc counts every node once. A route is joined only
 at the arc where its forward labels pass `time_threshold` (or at its last
 arc), so each route is found once. Forward labels beyond the threshold were
-not extended and take no part.
+not extended and take no part. The time and charge test is
+`bpath_merge_feasible`.
 
 Returns the minimum reduced cost of the routes from each start depot (at
 most 0, the empty route), over all joined routes, and, for each forward
@@ -733,7 +761,6 @@ function merge_bpath_labels(
                 best_cost = 0.0
                 best_b = nothing
                 for j in successors
-                    c_ij = modified_costs[i, j]
                     tc = extend_bpath_time_charge(p, data, i, j)
                     if !tc.feasible
                         continue
@@ -741,6 +768,7 @@ function merge_bpath_labels(
                     if tc.time_mincharge ≤ time_threshold && !(j in data.N_depots)
                         continue
                     end
+                    c_ij = modified_costs[i, j]
                     for (d, bwd) in pairs(bwd_labels)
                         if j in data.N_depots && j != d
                             continue
@@ -760,14 +788,15 @@ function merge_bpath_labels(
                             if bitvectors_intersect(p.ng_fset, b.ng_fset)
                                 continue
                             end
+                            cost += concat_cut_cost(p, b, cuts)
+                            if cost ≥ best_cost
+                                continue
+                            end
                             if !bpath_merge_feasible(tc, b, data, j)
                                 continue
                             end
-                            cost += concat_cut_cost(p, b, cuts)
-                            if cost < best_cost
-                                best_cost = cost
-                                best_b = b
-                            end
+                            best_cost = cost
+                            best_b = b
                         end
                     end
                 end
@@ -785,7 +814,7 @@ function merge_bpath_labels(
 end
 
 """
-    replay_bpath(nodes, data, graph, modified_costs, settings, ng_neighborhoods, cuts)
+    replay_bpath(nodes, data, modified_costs, settings, ng_neighborhoods, cuts)
 
 The forward label of the route `nodes`, built arc by arc with
 `compute_new_bpath`. Errors if the route is infeasible.
@@ -793,7 +822,6 @@ The forward label of the route `nodes`, built arc by arc with
 function replay_bpath(
     nodes::Vector{Int},
     data::EVRPData,
-    graph::EVRPGraph,
     modified_costs::Matrix{Float64},
     settings::ProblemSettings,
     ng_neighborhoods::BitMatrix,
@@ -802,7 +830,7 @@ function replay_bpath(
     p = create_new_bpath_label(nodes[1], data; n_cuts = num_cuts(cuts))
     for k in 2:length(nodes)
         (feasible, p) = compute_new_bpath(
-            p, data, graph, modified_costs, nodes[k-1], nodes[k],
+            p, data, modified_costs, nodes[k-1], nodes[k],
             settings, ng_neighborhoods, cuts,
         )
         if !feasible
@@ -820,7 +848,7 @@ partial recharges with linear charging. Forward labels from each start depot
 are extended while their earliest time is at most the midpoint T/2; backward
 labels are forward labels of the reversed instance (`reverse_data`,
 `reverse_graph`, transposed modified costs) from each end depot, extended
-while their latest time is at least T/2. They are joined by
+while their earliest reversed time is at most -T/2. They are joined by
 `merge_bpath_labels`, and each route with negative reduced cost is rebuilt
 forward by `replay_bpath`, which checks its feasibility and reduced cost.
 """
@@ -836,7 +864,6 @@ function solve_pricing_problem(
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
-
     start_time = time()
 
     # The labels read time windows from data
@@ -856,7 +883,7 @@ function solve_pricing_problem(
     bwd_labels = Dict{Int, Dict{Int, SortedDict{BPATH_VKEY_TYPE, BPathLabel, Base.Order.ForwardOrdering}}}()
     timed_out = false
     for depot in data.N_depots
-        (timed_out, fwd_labels[depot]) = generate_path_labels_from_node(
+        (timed_out, fwd_labels[depot]) = generate_bpath_labels_from_node(
             data, graph, modified_costs, depot,
             settings, ng_neighborhoods, cuts,
             ;
@@ -868,7 +895,7 @@ function solve_pricing_problem(
     end
     if !timed_out
         for depot in data.N_depots
-            (timed_out, bwd_labels[depot]) = generate_path_labels_from_node(
+            (timed_out, bwd_labels[depot]) = generate_bpath_labels_from_node(
                 reversed_data, reversed_graph, reversed_costs, depot,
                 settings, ng_neighborhoods, cuts,
                 ;
@@ -882,10 +909,7 @@ function solve_pricing_problem(
     if timed_out
         return PricingResult(
             true, # timed_out
-            Dict{
-                StatePair,
-                Vector{Tuple{Float64, Path}},
-            }(),
+            Dict{StatePair, Vector{Tuple{Float64, Path}}}(),
             0, # n_negative_path_labels
             0.0, # subpath_labels_time
             round(time() - start_time, digits=3),
@@ -901,17 +925,13 @@ function solve_pricing_problem(
 
     negative_path_labels = Tuple{Float64, BPathLabel}[]
     for (cost, nodes) in routes
-        p = replay_bpath(nodes, data, graph, modified_costs, settings, ng_neighborhoods, cuts)
+        p = replay_bpath(nodes, data, modified_costs, settings, ng_neighborhoods, cuts)
         if !isapprox(p.cost, cost; rtol = 1e-9, atol = 1e-6)
             error("Route $nodes: reduced cost $(p.cost) when rebuilt, $cost when joined.")
         end
         push!(negative_path_labels, (p.cost, p))
     end
-
-    generated_paths = get_paths_from_negative_path_labels(
-        data, graph, settings,
-        negative_path_labels,
-    )
+    generated_paths = get_paths_from_negative_bpath_labels(data, settings, negative_path_labels)
 
     return PricingResult(
         false, # timed_out

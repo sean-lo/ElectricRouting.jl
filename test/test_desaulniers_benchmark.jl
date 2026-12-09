@@ -42,12 +42,11 @@ Extend the start label at `nodes[1]` along `nodes`; return the labels, or
 """
 function extend_along(data, nodes)
     n = data.n_nodes
-    graph = generate_graph_from_data(data)
     settings = ElectricRouting.ProblemSettings(use_load = false, use_time_windows = true)
     labels = [create_new_bpath_label(nodes[1], data)]
     for (i, j) in zip(nodes[1:end-1], nodes[2:end])
         (feasible, p) = compute_new_bpath(
-            labels[end], data, graph, zeros(n, n), i, j, settings, falses(n, n), NoCuts(),
+            labels[end], data, zeros(n, n), i, j, settings, falses(n, n), NoCuts(),
         )
         feasible || return nothing
         push!(labels, p)
