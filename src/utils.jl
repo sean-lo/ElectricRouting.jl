@@ -391,14 +391,22 @@ struct BreadthFirst <: ExplorationMethod end
     CGOptions(; kwargs...)
 
 Algorithm settings for column generation: pricing method and exploration
-order, heuristic pricing on pruned graphs, adaptive ng-routes, subset-row
-cuts, logging and the iteration limit.
+order, heuristic pricing on pruned graphs, initial ng-route neighborhoods and
+their adaptive growth, subset-row cuts, logging and the iteration limit.
+
+`ngroute_neighborhood_size` is the number of customers in the ng-neighborhood
+of each customer (`nothing`: ⌈√(number of customers)⌉, set by
+`compute_ngroute_neighborhoods(data, options)`), and
+`ngroute_neighborhood_charging_size` the number of nearest customers in that
+of each charging station.
 """
 Base.@kwdef struct CGOptions
     pricing_method::PricingMethod = SubpathStitching()
     pricing_exploration_method::ExplorationMethod = BestFirst()
-    use_pruned_graph::Bool = false
+    use_pruned_graph::Bool = true
     prune_graph_outdegree_sequence::Vector{Int} = [3, 8]
+    ngroute_neighborhood_size::Union{Int, Nothing} = nothing
+    ngroute_neighborhood_charging_size::Int = 1
     use_adaptive_ngroute::Bool = true
     use_SR3_cuts::Bool = true
     max_SR3_cuts::Int = 5
@@ -1340,6 +1348,29 @@ function compute_ngroute_neighborhoods(
     end
     return neighborhoods
 end
+
+"""
+    customer_ngroute_neighborhood_size(data, options::CGOptions)
+
+`options.ngroute_neighborhood_size`, or ⌈√(number of customers)⌉ if it is
+`nothing`.
+"""
+customer_ngroute_neighborhood_size(data::EVRPData, options::CGOptions) = something(
+    options.ngroute_neighborhood_size, Int(ceil(sqrt(data.n_customers))),
+)
+
+"""
+    compute_ngroute_neighborhoods(data, options::CGOptions)
+
+The initial ng-neighborhoods given by `options`: see
+`customer_ngroute_neighborhood_size` and
+`options.ngroute_neighborhood_charging_size`.
+"""
+compute_ngroute_neighborhoods(data::EVRPData, options::CGOptions) = compute_ngroute_neighborhoods(
+    data,
+    customer_ngroute_neighborhood_size(data, options),
+    options.ngroute_neighborhood_charging_size,
+)
 
 function ngroute_update_fset!(
     l::Label,

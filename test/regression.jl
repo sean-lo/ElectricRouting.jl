@@ -46,15 +46,17 @@ const METHODS = ["subpath", "monodirectional", "bidirectional"]
 const CHARGING = [false, true] # use_nonlinear_charging
 const RTOL = 1e-6
 
-# Settings of experiments/multidepot/03a, which produced data/evrptw_multidepot/Solutions
+# Settings of experiments/multidepot/03a, which produced data/evrptw_multidepot/Solutions,
+# except best-first exploration and one customer in each station's ng-neighborhood
+# (03a used breadth-first exploration and none)
 const N_VEHICLES = 10
 const CG_KWARGS = (
     use_time_windows = true,
     use_load = true,
     use_pruned_graph = true,
-    pricing_exploration_method = "breadthfirst",
+    pricing_exploration_method = "bestfirst",
     ngroute_neighborhood_size = 5,
-    ngroute_neighborhood_charging_size = 0,
+    ngroute_neighborhood_charging_size = 1,
     use_adaptive_ngroute = true,
     use_SR3_cuts = true,
     time_limit = 600.0,

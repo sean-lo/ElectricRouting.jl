@@ -1071,16 +1071,12 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,
     charging_function::PiecewiseLinearIncreasingConcaveFunction = montoya_charging_function(data.B),
-    use_pruned_graph::Bool = false,
+    use_pruned_graph::Bool = true,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
     pricing_exploration_method::String = "bestfirst",
-    ngroute_neighborhood_size::Int = Int(ceil(sqrt(data.n_customers))),
+    ngroute_neighborhood_size::Union{Int, Nothing} = nothing,
     ngroute_neighborhood_charging_size::Int = 1,
-    ng_neighborhoods::BitMatrix = compute_ngroute_neighborhoods(
-        data,
-        ngroute_neighborhood_size,
-        ngroute_neighborhood_charging_size,
-    ),
+    ng_neighborhoods::Union{BitMatrix, Nothing} = nothing,
     use_adaptive_ngroute::Bool = true,
     use_SR3_cuts::Bool = true,
     max_SR3_cuts::Int = 5, 
@@ -1100,6 +1096,8 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         pricing_exploration_method = parse_exploration_method(pricing_exploration_method),
         use_pruned_graph = use_pruned_graph,
         prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
+        ngroute_neighborhood_size = ngroute_neighborhood_size,
+        ngroute_neighborhood_charging_size = ngroute_neighborhood_charging_size,
         use_adaptive_ngroute = use_adaptive_ngroute,
         use_SR3_cuts = use_SR3_cuts,
         max_SR3_cuts = max_SR3_cuts,
@@ -1107,7 +1105,9 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         verbose = verbose,
         max_iters = max_iters,
     )
-
+    if isnothing(ng_neighborhoods)
+        ng_neighborhoods = compute_ngroute_neighborhoods(data, options)
+    end
 
     printlist = String[]
 
@@ -1144,9 +1144,9 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
                 depots                      %3d
                 charging                    %3d
             """,
-            ngroute_neighborhood_size,
+            customer_ngroute_neighborhood_size(data, options),
             1,
-            ngroute_neighborhood_charging_size,
+            options.ngroute_neighborhood_charging_size,
         )
     )
     push!(start_printlist,
