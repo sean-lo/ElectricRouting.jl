@@ -2,8 +2,9 @@
     ElectricRouting
 
 Subpath-based column generation for electric vehicle routing problems
-(Jacquillat & Lo, arXiv:2407.02640), with the Desaulniers et al. (2016)
-labeling benchmark and an arc-based MIP baseline.
+(Jacquillat & Lo, arXiv:2407.02640), with the path-based labeling benchmarks
+of Desaulniers et al. (2016) and Nafstad, Desaulniers & Stålhane (2025), and
+an arc-based MIP baseline.
 
 The source files can still be `include`d directly, in the order below.
 """
@@ -15,6 +16,7 @@ include("read_evrptw_data.jl")
 include("path_formulation.jl")
 include("subpath_stitching.jl")
 include("desaulniers_benchmark.jl")
+include("nafstad_benchmark.jl")
 include("feasibility.jl")
 include("arc_formulation.jl")
 
