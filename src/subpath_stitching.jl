@@ -332,53 +332,6 @@ function subpath_dominates(
 end
 
 
-function add_subpath_to_collection!(
-    collection::SortedDict{
-        SUBPATH_VKEY_TYPE,
-        SubpathLabel,
-        Base.Order.ForwardOrdering,
-    },
-    s1::SubpathLabel,
-    vkey1::SUBPATH_VKEY_TYPE,
-    settings::ProblemSettings,
-    cuts::CutFamily,
-)
-    added = true
-    switched = false
-    for (vkey2, s2) in collection
-        if !switched && s1.cost > s2.cost
-            # s1 cannot dominate s2
-            if subpath_dominates(
-                s2, s1,
-                settings,
-                cuts,
-            )
-                added = false
-                break
-            end
-            continue
-        end
-        switched = true
-        # s1.cost ≤ s2.cost
-        # s1 may dominate s2
-        if subpath_dominates(
-            s1, s2,
-            settings,
-            cuts,
-        )
-            pop!(collection, vkey2)
-        end
-    end
-
-    # Finally, add s1
-    if added
-        insert!(collection, vkey1, s1)
-    end
-
-    return added
-end
-
-
 function generate_subpath_labels_from_node(
     data::EVRPData,
     graph::EVRPGraph,
@@ -415,6 +368,7 @@ function generate_subpath_labels_from_node(
     vkey = get_vkey(s)
     subpath_labels[starting_node][vkey] = s
     add_state_to_unexplored_states!(unexplored_states, vkey)
+    dominates = (s1, s2) -> subpath_dominates(s1, s2, settings, cuts)
 
     # Iterate over unextended labels
     while !isempty(unexplored_states)
@@ -445,12 +399,11 @@ function generate_subpath_labels_from_node(
             !feasible && continue
 
             new_vkey = get_vkey(new_subpath)
-            added = add_subpath_to_collection!(
+            added = add_label_to_collection!(
                 subpath_labels[next_node],
                 new_subpath,
                 new_vkey,
-                settings,
-                cuts,
+                dominates,
             )
 
             if added && next_node in data.N_customers
@@ -767,53 +720,6 @@ function ppath_dominates(
 end
 
 
-function add_ppath_to_collection!(
-    collection::SortedDict{
-        PPATH_VKEY_TYPE,
-        PPathLabel,
-        Base.Order.ForwardOrdering,
-    },
-    p1::PPathLabel,
-    vkey1::PPATH_VKEY_TYPE,
-    settings::ProblemSettings,
-    cuts::CutFamily,
-)
-    added = true
-    switched = false
-    for (vkey2, p2) in collection
-        if !switched && p1.cost > p2.cost
-            # p1 cannot dominate p2
-            if ppath_dominates(
-                p2, p1,
-                settings,
-                cuts,
-            )
-                added = false
-                break
-            end
-            continue
-        end
-        switched = true
-        # p1.cost ≤ p2.cost
-        # p1 may dominate p2
-        if ppath_dominates(
-            p1, p2,
-            settings,
-            cuts,
-        )
-            pop!(collection, vkey2)
-        end
-    end
-
-    # Finally, add p1
-    if added
-        insert!(collection, vkey1, p1)
-    end
-
-    return added
-end
-
-
 function generate_path_labels_from_node(
     data::EVRPData, 
     graph::EVRPGraph,
@@ -858,6 +764,7 @@ function generate_path_labels_from_node(
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
     add_state_to_unexplored_states!(unexplored_states, vkey)
+    dominates = (p1, p2) -> ppath_dominates(p1, p2, settings, cuts)
 
     # Iterate over unextended labels
     while !isempty(unexplored_states)
@@ -889,12 +796,11 @@ function generate_path_labels_from_node(
                 
                 new_vkey = get_vkey(new_path)
 
-                added = add_ppath_to_collection!(
+                added = add_label_to_collection!(
                     path_labels[next_node],
                     new_path,
                     new_vkey,
-                    settings,
-                    cuts,
+                    dominates,
                 )
                 if added && next_node in data.N_charging
                     add_state_to_unexplored_states!(unexplored_states, new_vkey)

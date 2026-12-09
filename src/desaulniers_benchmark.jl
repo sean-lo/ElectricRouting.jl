@@ -283,54 +283,6 @@ function bpath_dominates(
     return bitvector_dominates(p1.ng_fset, p2.ng_fset)
 end
 
-function add_bpath_to_collection!(
-    collection::SortedDict{
-        BPATH_VKEY_TYPE,
-        BPathLabel,
-        Base.Order.ForwardOrdering,
-    },
-    p1::BPathLabel,
-    vkey1::BPATH_VKEY_TYPE,
-    settings::ProblemSettings,
-    cuts::CutFamily,
-)
-    added = true
-    switched = false
-    for (vkey2, p2) in collection
-        if !switched && p1.cost > p2.cost
-            # p1 cannot dominate p2
-            # p2 may dominate p1
-            if bpath_dominates(
-                p2, p1,
-                settings,
-                cuts,
-            )
-                added = false
-                break
-            end
-            continue
-        end
-        switched = true
-        # p1.cost <= p2.cost
-        # p2 cannot dominate p1 
-        # p1 may dominate p2
-        if bpath_dominates(
-            p1, p2,
-            settings,
-            cuts,
-        )
-            pop!(collection, vkey2)
-        end
-    end
-
-    if added
-        insert!(collection, vkey1, p1)
-    end
-
-    return added
-
-end
-
 function generate_path_labels_from_node(
     data::EVRPData,
     graph::EVRPGraph,
@@ -366,6 +318,7 @@ function generate_path_labels_from_node(
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
     add_state_to_unexplored_states!(unexplored_states, vkey)
+    dominates = (p1, p2) -> bpath_dominates(p1, p2, settings, cuts)
 
     while !isempty(unexplored_states)
         if time() - start_time > time_limit
@@ -395,12 +348,11 @@ function generate_path_labels_from_node(
             !feasible && continue
 
             new_vkey = get_vkey(new_path)
-            added = add_bpath_to_collection!(
+            added = add_label_to_collection!(
                 path_labels[next_node],
                 new_path,
                 new_vkey,
-                settings,
-                cuts,
+                dominates,
             )
             if added && !(next_node in data.N_depots)
                 add_state_to_unexplored_states!(unexplored_states, new_vkey)

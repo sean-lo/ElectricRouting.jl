@@ -1370,6 +1370,48 @@ function bitvector_dominates(
     return true
 end
 
+"""
+    add_label_to_collection!(collection, label, vkey, dominates)
+
+Add `label` under key `vkey` to `collection`, the nondominated labels at one
+node, unless a label in it dominates `label`; remove the labels that `label`
+dominates. Return whether `label` was added. `dominates(l1, l2)` is the
+dominance test of the labeling algorithm.
+
+Keys start with the reduced cost, so `collection` lists labels by increasing
+cost. Labels cheaper than `label` are only tested for dominating it; the
+others, including those of equal cost, are only tested for being dominated
+by it.
+"""
+function add_label_to_collection!(
+    collection::SortedDict{K, L, Base.Order.ForwardOrdering},
+    label::L,
+    vkey::K,
+    dominates::F,
+) where {K <: Tuple, L <: Label, F}
+    added = true
+    switched = false
+    for (vkey2, label2) in collection
+        if !switched && label.cost > label2.cost
+            # label cannot dominate label2; label2 may dominate label
+            if dominates(label2, label)
+                added = false
+                break
+            end
+            continue
+        end
+        switched = true
+        # label.cost ≤ label2.cost: label may dominate label2
+        if dominates(label, label2)
+            pop!(collection, vkey2)
+        end
+    end
+    if added
+        insert!(collection, vkey, label)
+    end
+    return added
+end
+
 new_unexplored_states(::BestFirst, ::Type{T}) where {T <: Tuple} = SortedSet{T}()
 new_unexplored_states(::BreadthFirst, ::Type{T}) where {T <: Tuple} = T[]
 
