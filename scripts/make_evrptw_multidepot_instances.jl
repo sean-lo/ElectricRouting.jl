@@ -11,6 +11,8 @@ n_depots = 4
 depot_pattern = "grid"
 customer_pattern = "random_box"
 charging_pattern = "grid_clipped"
+# Minimum distance from a customer to any other customer, depot or charging
+# station, in block units (a block has side 1)
 customer_spread = 0.1
 load_tolerance = 2.0
 

@@ -611,16 +611,31 @@ function compute_path_service(
     return path_service
 end
 
+"""
+    generate_locations(; n_depots, n_customers, n_charging, depot_pattern,
+        customer_pattern, charging_pattern, customer_spread, xmin, xmax, ymin,
+        ymax, seed, ...)
+
+Return the customer, depot and charging-station coordinates (scaled by `pr`),
+all coordinates, and their pairwise distances.
+
+`customer_spread` is in unscaled units (a `"random_box"` block has side 1).
+With `customer_pattern = "random_box"`, each customer is at least
+`customer_spread` from every depot, every charging station and every other
+customer: customers are drawn one at a time in their blocks, and a draw that is
+too close is redrawn. With `"random_uniform_polar"`, only customers are kept
+`customer_spread` apart.
+"""
 function generate_locations(
     ;
-    n_depots::Int, 
+    n_depots::Int,
     n_customers::Int,
     n_charging::Int,
     depot_pattern::String,
     customer_pattern::String,
     charging_pattern::String,
     customer_spread::Float64 = 1e-3,
-    xmin::Float64, 
+    xmin::Float64,
     xmax::Float64,
     ymin::Float64,
     ymax::Float64,
@@ -722,38 +737,46 @@ function generate_locations(
         return [xmin; ymin] .+ unit_coords .* [xmax - xmin; ymax - ymin]
     end
 
-    function uniform_coords_random(        
-        n::Int, 
+    # Customer i is drawn uniformly in block mod1(i, n_blocks) (blocks are the
+    # unit squares of the box, y varying fastest); a draw closer than
+    # `customer_spread` to a column of `fixed_coords` or to an earlier customer
+    # is redrawn.
+    function uniform_coords_random(
+        n::Int,
         seed::Int,
-        xmin::Float64 = -1.0,
-        xmax::Float64 = 1.0,
-        ymin::Float64 = -1.0,
-        ymax::Float64 = 1.0,
-        customer_spread::Float64 = 0.0,
+        xmin::Float64,
+        xmax::Float64,
+        ymin::Float64,
+        ymax::Float64,
+        customer_spread::Float64,
+        fixed_coords::Matrix{Float64},
+        ;
+        max_draws::Int = 10_000,
     )
-        Random.seed!(seed)
+        rng = MersenneTwister(seed)
+        blocks = [
+            [x, y] for (y, x) in Iterators.product(ymin:ymax-1, xmin:xmax-1)
+        ]
         coords = zeros(Float64, 2, n)
-        n_blocks = Int(round((xmax - xmin) * (ymax - ymin)))
-        while true
-            for (i, (y, x)) in enumerate(Iterators.product(
-                ymin:ymax-1,
-                xmin:xmax-1,
-            ))
-                coords[:, i:n_blocks:n] .= [x; y] .+ rand(Float64, 2, length(i:n_blocks:n)) 
+        for i in 1:n
+            corner = blocks[mod1(i, length(blocks))]
+            accepted = false
+            for _ in 1:max_draws
+                point = corner .+ rand(rng, 2)
+                if (
+                    all(norm(point - f) ≥ customer_spread for f in eachcol(fixed_coords))
+                    && all(norm(point - coords[:, j]) ≥ customer_spread for j in 1:i-1)
+                )
+                    coords[:, i] = point
+                    accepted = true
+                    break
+                end
             end
-            d = Distances.pairwise(Euclidean(), coords, dims = 2)
-            if minimum(d + I * customer_spread) ≥ customer_spread
-                break
-            end
+            accepted || error("Customer $i: no location found in $max_draws draws with customer_spread = $customer_spread.")
         end
         return coords
     end
 
-    if customer_pattern == "random_box"
-        customer_coords = uniform_coords_random(n_customers, seed, xmin, xmax, ymin, ymax, customer_spread)
-    elseif customer_pattern == "random_uniform_polar"
-        customer_coords = complex_coords_random(n_customers, seed, xmin, xmax, ymin, ymax, customer_spread)
-    end
     if depot_pattern == "circular"
         depot_coords = complex_coords(n_depots, xmin, xmax, ymin, ymax)
     elseif depot_pattern == "grid"
@@ -780,7 +803,16 @@ function generate_locations(
         charging_coords = circle_packing_coords(n_depots, xmin, xmax, ymin, ymax, data_dir = data_dir)
     end
 
-    customer_coords .*= pr 
+    if customer_pattern == "random_box"
+        customer_coords = uniform_coords_random(
+            n_customers, seed, xmin, xmax, ymin, ymax, customer_spread,
+            hcat(depot_coords, charging_coords),
+        )
+    elseif customer_pattern == "random_uniform_polar"
+        customer_coords = complex_coords_random(n_customers, seed, xmin, xmax, ymin, ymax, customer_spread)
+    end
+
+    customer_coords .*= pr
     depot_coords .*= pr 
     charging_coords .*= pr 
 
