@@ -1,215 +1,251 @@
-["016_08_big_01/monodirectional"]
-CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
-
 ["016_08_big_01/bidirectional"]
 CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
-
-["016_08_big_01/subpath"]
-CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
-
-["016_08_big_02/monodirectional"]
-CG_converged = true
-IP_final = 122952.0
-LP_final = 122952.0
-LP_first = 122722.0
-
-["016_08_big_02/bidirectional"]
-CG_converged = true
-IP_final = 122952.0
-LP_final = 122952.0
-LP_first = 122722.0
-
-["016_08_big_02/subpath"]
-CG_converged = true
-IP_final = 122952.0
-LP_final = 122952.0
-LP_first = 122722.00000000001
-
-["016_08_big_03/monodirectional"]
-CG_converged = true
-IP_final = 123341.0
-LP_final = 123341.0
-LP_first = 122378.5
-
-["016_08_big_03/bidirectional"]
-CG_converged = true
-IP_final = 123341.0
-LP_final = 123341.0
-LP_first = 122378.5
-
-["016_08_big_03/subpath"]
-CG_converged = true
-IP_final = 123341.0
-LP_final = 123341.0
-LP_first = 122378.5
-
-["016_08_small_01/monodirectional"]
-CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
-
-["016_08_small_01/bidirectional"]
-CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
-
-["016_08_small_01/subpath"]
-CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
-
-["016_08_small_02/monodirectional"]
-CG_converged = true
-IP_final = 131425.0
-LP_final = 131425.0
-LP_first = 127987.0
-
-["016_08_small_02/bidirectional"]
-CG_converged = true
-IP_final = 131425.0
-LP_final = 131425.0
-LP_first = 127987.0
-
-["016_08_small_02/subpath"]
-CG_converged = true
-IP_final = 131425.0
-LP_final = 131425.0
-LP_first = 127987.0
-
-["016_08_small_03/monodirectional"]
-CG_converged = true
-IP_final = 133553.0
-LP_final = 133553.0
-LP_first = 132405.5
-
-["016_08_small_03/bidirectional"]
-CG_converged = true
-IP_final = 133553.0
-LP_final = 133553.0
-LP_first = 132405.5
-
-["016_08_small_03/subpath"]
-CG_converged = true
-IP_final = 133553.0
-LP_final = 133553.0
-LP_first = 132405.5
+IP_final = 120404.0
+LP_final = 120404.0
+LP_first = 118436.33333333333
+time = 0.694233916
 
 ["016_08_big_01/bidirectional/nonlinear"]
 CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
+IP_final = 120404.0
+LP_final = 120404.0
+LP_first = 118436.33333333334
+time = 1.196701584
+
+["016_08_big_01/monodirectional"]
+CG_converged = true
+IP_final = 120404.0
+LP_final = 120404.0
+LP_first = 118436.33333333333
+time = 1.105763916
 
 ["016_08_big_01/monodirectional/nonlinear"]
 CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
+IP_final = 120404.0
+LP_final = 120404.0
+LP_first = 118436.33333333333
+time = 1.577135708
+
+["016_08_big_01/subpath"]
+CG_converged = true
+IP_final = 120404.0
+LP_final = 120404.0
+LP_first = 118436.33333333333
+time = 0.494602625
 
 ["016_08_big_01/subpath/nonlinear"]
 CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
+IP_final = 120404.0
+LP_final = 120404.0
+LP_first = 118436.33333333333
+time = 1.410581917
+
+["016_08_big_02/bidirectional"]
+CG_converged = true
+IP_final = 120982.0
+LP_final = 120982.0
+LP_first = 120373.5
+time = 0.730553625
 
 ["016_08_big_02/bidirectional/nonlinear"]
 CG_converged = true
-IP_final = 122952.0
-LP_final = 122952.0
-LP_first = 122722.0
+IP_final = 120982.0
+LP_final = 120982.0
+LP_first = 120373.5
+time = 1.57282675
+
+["016_08_big_02/monodirectional"]
+CG_converged = true
+IP_final = 120982.0
+LP_final = 120982.0
+LP_first = 120373.5
+time = 2.180847042
 
 ["016_08_big_02/monodirectional/nonlinear"]
 CG_converged = true
-IP_final = 122952.0
-LP_final = 122952.0
-LP_first = 122722.0
+IP_final = 120982.0
+LP_final = 120982.0
+LP_first = 120373.5
+time = 2.562418083
+
+["016_08_big_02/subpath"]
+CG_converged = true
+IP_final = 120982.0
+LP_final = 120982.0
+LP_first = 120373.5
+time = 0.872678334
 
 ["016_08_big_02/subpath/nonlinear"]
 CG_converged = true
-IP_final = 122952.0
-LP_final = 122952.0
-LP_first = 122722.0
+IP_final = 120982.0
+LP_final = 120982.0
+LP_first = 120373.5
+time = 2.049291333
+
+["016_08_big_03/bidirectional"]
+CG_converged = true
+IP_final = 119883.0
+LP_final = 119883.0
+LP_first = 118229.83333333333
+time = 1.228080208
 
 ["016_08_big_03/bidirectional/nonlinear"]
 CG_converged = true
-IP_final = 123341.0
-LP_final = 123341.0
-LP_first = 122378.5
+IP_final = 119883.0
+LP_final = 119883.0
+LP_first = 118229.83333333334
+time = 1.78464475
+
+["016_08_big_03/monodirectional"]
+CG_converged = true
+IP_final = 119883.0
+LP_final = 119883.0
+LP_first = 118229.83333333333
+time = 1.759670334
 
 ["016_08_big_03/monodirectional/nonlinear"]
 CG_converged = true
-IP_final = 123341.0
-LP_final = 123341.0
-LP_first = 122378.5
+IP_final = 119883.0
+LP_final = 119883.0
+LP_first = 118229.83333333334
+time = 2.607306916
+
+["016_08_big_03/subpath"]
+CG_converged = true
+IP_final = 119883.0
+LP_final = 119883.0
+LP_first = 118229.83333333333
+time = 0.490479417
 
 ["016_08_big_03/subpath/nonlinear"]
 CG_converged = true
-IP_final = 123341.0
-LP_final = 123341.0
-LP_first = 122378.5
+IP_final = 119883.0
+LP_final = 119883.0
+LP_first = 118229.83333333333
+time = 1.831304541
+
+["016_08_small_01/bidirectional"]
+CG_converged = true
+IP_final = 127612.0
+LP_final = 127612.0
+LP_first = 123063.8
+time = 0.425442375
 
 ["016_08_small_01/bidirectional/nonlinear"]
 CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
+IP_final = 120598.0
+LP_final = 120598.0
+LP_first = 120598.0
+time = 0.247516667
+
+["016_08_small_01/monodirectional"]
+CG_converged = true
+IP_final = 127612.0
+LP_final = 127612.0
+LP_first = 123063.79999999999
+time = 0.48578325
 
 ["016_08_small_01/monodirectional/nonlinear"]
 CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
+IP_final = 120598.0
+LP_final = 120598.0
+LP_first = 120598.0
+time = 0.474231959
+
+["016_08_small_01/subpath"]
+CG_converged = true
+IP_final = 127612.0
+LP_final = 127612.0
+LP_first = 123063.79999999999
+time = 0.539113334
 
 ["016_08_small_01/subpath/nonlinear"]
 CG_converged = true
-IP_final = 115130.0
-LP_final = 115130.0
-LP_first = 115130.0
+IP_final = 120598.0
+LP_final = 120598.0
+LP_first = 120598.0
+time = 0.520919166
+
+["016_08_small_02/bidirectional"]
+CG_converged = true
+IP_final = 131925.0
+LP_final = 131925.0
+LP_first = 123672.31578947368
+time = 2.019803916
 
 ["016_08_small_02/bidirectional/nonlinear"]
 CG_converged = true
-IP_final = 127627.0
-LP_final = 127627.0
-LP_first = 127627.0
+IP_final = 127543.0
+LP_final = 127543.0
+LP_first = 123370.00000000001
+time = 0.649624083
+
+["016_08_small_02/monodirectional"]
+CG_converged = true
+IP_final = 131925.0
+LP_final = 131925.0
+LP_first = 123672.31578947371
+time = 2.716788
 
 ["016_08_small_02/monodirectional/nonlinear"]
 CG_converged = true
-IP_final = 127627.0
-LP_final = 127627.0
-LP_first = 127627.0
+IP_final = 127543.0
+LP_final = 127543.0
+LP_first = 123370.0
+time = 1.802836666
+
+["016_08_small_02/subpath"]
+CG_converged = true
+IP_final = 131925.0
+LP_final = 131925.0
+LP_first = 123672.31578947368
+time = 4.711224667
 
 ["016_08_small_02/subpath/nonlinear"]
 CG_converged = true
-IP_final = 127627.0
-LP_final = 127627.0
-LP_first = 127627.0
+IP_final = 127543.0
+LP_final = 127543.0
+LP_first = 123369.99999999997
+time = 1.812549417
+
+["016_08_small_03/bidirectional"]
+CG_converged = true
+IP_final = 124035.0
+LP_final = 124035.0
+LP_first = 124035.0
+time = 0.369525166
 
 ["016_08_small_03/bidirectional/nonlinear"]
 CG_converged = true
-IP_final = 133553.0
-LP_final = 133553.0
-LP_first = 132405.5
+IP_final = 124035.0
+LP_final = 124035.0
+LP_first = 124035.0
+time = 0.359096792
+
+["016_08_small_03/monodirectional"]
+CG_converged = true
+IP_final = 124035.0
+LP_final = 124035.0
+LP_first = 124035.0
+time = 0.405003333
 
 ["016_08_small_03/monodirectional/nonlinear"]
 CG_converged = true
-IP_final = 133553.0
-LP_final = 133553.0
-LP_first = 132405.5
+IP_final = 124035.0
+LP_final = 124035.0
+LP_first = 124035.0
+time = 0.776988083
+
+["016_08_small_03/subpath"]
+CG_converged = true
+IP_final = 124035.0
+LP_final = 124035.0
+LP_first = 124035.0
+time = 0.247210666
 
 ["016_08_small_03/subpath/nonlinear"]
 CG_converged = true
-IP_final = 133553.0
-LP_final = 133553.0
-LP_first = 132405.5
+IP_final = 124035.0
+LP_final = 124035.0
+LP_first = 124035.0
+time = 0.692403625
