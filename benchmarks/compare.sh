@@ -8,7 +8,7 @@
 #   -n ROUNDS   number of BASE/NEW rounds, one run of each per round (default 2)
 #   -t SECONDS  time limit per instance (default 600)
 #
-# Example: benchmarks/compare.sh ours,benchmark 016_08_big_01 032_08_small_01
+# Example: benchmarks/compare.sh subpath,monodirectional 016_08_big_01 032_08_small_01
 #
 # REF's src/, Project.toml and Manifest.toml are extracted to
 # $TMPDIR/ElectricRouting-<sha> and reused on later calls; the first call

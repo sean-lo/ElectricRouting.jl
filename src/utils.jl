@@ -322,8 +322,9 @@ end
 """
     PricingMethod
 
-How the pricing problem builds paths: `SubpathStitching()` (ours),
-`Monodirectional()` or `Bidirectional()` path-based labeling. Together with the
+How the pricing problem builds paths: `SubpathStitching()` (ours, method
+`"subpath"`), `Monodirectional()` or `Bidirectional()` path-based labeling
+(methods `"monodirectional"` and `"bidirectional"`). Together with the
 charging model in `ProblemSettings` it determines the algorithm: path-based
 labeling follows Desaulniers et al. (2016) for linear charging and Nafstad,
 Desaulniers & Stålhane (2025) for nonlinear charging.

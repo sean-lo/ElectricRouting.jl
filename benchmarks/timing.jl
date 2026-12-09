@@ -2,11 +2,11 @@
 #
 #   julia --project=. benchmarks/timing.jl [--reps N] [--first-run K] [--time-limit S] METHODS INSTANCE...
 #
-# METHODS is a comma-separated list, e.g. "ours,benchmark". Each instance and
+# METHODS is a comma-separated list, e.g. "subpath,monodirectional". Each instance and
 # method is run N times (default 2) after a warm-up on 016_08_small_03, and
 # prints one line per run:
 #
-#   016_08_big_01/ours         run 1  total    3.26 s  pricing    2.55 s  LP 115130.0  IP 115130.0  cols 2754
+#   016_08_big_01/subpath           run 1  total    3.26 s  pricing    2.55 s  LP 115130.0  IP 115130.0  cols 2754
 #
 # The package comes from the active project, so `--project=<dir>` times the code
 # in <dir>; benchmarks/compare.sh uses this to time a previous commit.
@@ -64,7 +64,7 @@ function main(args)
     for inst in opts.instances, m in opts.methods, r in opts.first_run:(opts.first_run + opts.reps - 1)
         (t, sp, lp, ip, cols) = run_instance(env, inst, m, opts.time_limit)
         println(
-            rpad("$inst/$m", 26), " run $r  total ", lpad(round(t, digits = 2), 7),
+            rpad("$inst/$m", 32), " run $r  total ", lpad(round(t, digits = 2), 7),
             " s  pricing ", lpad(round(sp, digits = 2), 7),
             " s  LP ", lp, "  IP ", ip, "  cols ", cols,
         )

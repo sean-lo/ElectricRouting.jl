@@ -36,7 +36,7 @@ const INSTANCES = [
     "016_08_small_01", "016_08_small_02", "016_08_small_03",
     "016_08_big_01", "016_08_big_02", "016_08_big_03",
 ]
-const METHODS = ["ours", "benchmark", "benchmark_bidirectional"]
+const METHODS = ["subpath", "monodirectional", "bidirectional"]
 const RTOL = 1e-6
 
 # Settings of experiments/multidepot/03a, which produced data/evrptw_multidepot/Solutions
@@ -107,7 +107,7 @@ function main(args)
         t = @elapsed r = run_one(instance, method, env)
         results[key] = r
         bks = read_bks(instance)
-        @printf("%-28s LP1 %10.1f  LP %10.1f  IP %10.1f  BKS %10.1f  IP gap to BKS %6.2f%%  cols %5d  (%.1f s)\n",
+        @printf("%-32s LP1 %10.1f  LP %10.1f  IP %10.1f  BKS %10.1f  IP gap to BKS %6.2f%%  cols %5d  (%.1f s)\n",
             key, r["LP_first"], r["LP_final"], r["IP_final"], bks,
             100 * (r["IP_final"] - bks) / bks, r["n_columns"], t)
         foreach(w -> println("    warning: ", w), r["solution_warnings"])
@@ -136,9 +136,9 @@ function main(args)
         if !isapprox(r["LP_first"], b["LP_first"]; rtol = RTOL)
             push!(failed, "$key: LP_first = $(r["LP_first"]), baseline $(b["LP_first"])")
         end
-        ours = results["$(instance)/ours"]
-        if method != "ours" && !isapprox(r["LP_first"], ours["LP_first"]; rtol = RTOL)
-            push!(failed, "$key: LP_first = $(r["LP_first"]) differs from ours: $(ours["LP_first"])")
+        subpath = results["$(instance)/subpath"]
+        if method != "subpath" && !isapprox(r["LP_first"], subpath["LP_first"]; rtol = RTOL)
+            push!(failed, "$key: LP_first = $(r["LP_first"]) differs from subpath: $(subpath["LP_first"])")
         end
         # 2. valid lower bound
         if r["CG_converged"] && r["LP_final"] > bks * (1 + RTOL)

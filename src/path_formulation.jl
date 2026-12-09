@@ -1049,10 +1049,10 @@ function add_SR3_constraints_to_path_model!(
 end
 
 function parse_pricing_method(method::String)
-    method == "ours" && return SubpathStitching()
-    method == "benchmark" && return Monodirectional()
-    method == "benchmark_bidirectional" && return Bidirectional()
-    throw(ArgumentError("Unknown method \"$method\": expected \"ours\", \"benchmark\" or \"benchmark_bidirectional\"."))
+    method == "subpath" && return SubpathStitching()
+    method == "monodirectional" && return Monodirectional()
+    method == "bidirectional" && return Bidirectional()
+    throw(ArgumentError("Unknown method \"$method\": expected \"subpath\", \"monodirectional\" or \"bidirectional\"."))
 end
 
 function parse_exploration_method(method::String)
@@ -1066,7 +1066,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     graph::EVRPGraph,
     ;
     Env = nothing,
-    method::String = "ours",
+    method::String = "subpath",
     use_time_windows::Bool = false,
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,
