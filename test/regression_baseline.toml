@@ -105,3 +105,111 @@ CG_converged = true
 IP_final = 133553.0
 LP_final = 133553.0
 LP_first = 117026.19565217389
+
+["016_08_big_01/bidirectional/nonlinear"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 107118.70000000001
+
+["016_08_big_01/monodirectional/nonlinear"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 107118.70000000001
+
+["016_08_big_01/subpath/nonlinear"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 107118.7
+
+["016_08_big_02/bidirectional/nonlinear"]
+CG_converged = true
+IP_final = 122952.0
+LP_final = 122952.0
+LP_first = 101948.78136200715
+
+["016_08_big_02/monodirectional/nonlinear"]
+CG_converged = true
+IP_final = 122952.0
+LP_final = 122952.0
+LP_first = 101948.78136200715
+
+["016_08_big_02/subpath/nonlinear"]
+CG_converged = true
+IP_final = 122952.0
+LP_final = 122952.0
+LP_first = 101948.78136200715
+
+["016_08_big_03/bidirectional/nonlinear"]
+CG_converged = true
+IP_final = 123341.0
+LP_final = 123341.0
+LP_first = 109225.24999999999
+
+["016_08_big_03/monodirectional/nonlinear"]
+CG_converged = true
+IP_final = 123341.0
+LP_final = 123341.0
+LP_first = 109225.24999999999
+
+["016_08_big_03/subpath/nonlinear"]
+CG_converged = true
+IP_final = 123341.0
+LP_final = 123341.0
+LP_first = 109225.25000000001
+
+["016_08_small_01/bidirectional/nonlinear"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 109988.8
+
+["016_08_small_01/monodirectional/nonlinear"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 109988.8
+
+["016_08_small_01/subpath/nonlinear"]
+CG_converged = true
+IP_final = 115130.0
+LP_final = 115130.0
+LP_first = 109988.8
+
+["016_08_small_02/bidirectional/nonlinear"]
+CG_converged = true
+IP_final = 127627.0
+LP_final = 127627.0
+LP_first = 109106.95000000001
+
+["016_08_small_02/monodirectional/nonlinear"]
+CG_converged = true
+IP_final = 127627.0
+LP_final = 127627.0
+LP_first = 109106.95000000001
+
+["016_08_small_02/subpath/nonlinear"]
+CG_converged = true
+IP_final = 127627.0
+LP_final = 127627.0
+LP_first = 109106.95000000001
+
+["016_08_small_03/bidirectional/nonlinear"]
+CG_converged = true
+IP_final = 133553.0
+LP_final = 133553.0
+LP_first = 116567.8043478261
+
+["016_08_small_03/monodirectional/nonlinear"]
+CG_converged = true
+IP_final = 133553.0
+LP_final = 133553.0
+LP_first = 116567.8043478261
+
+["016_08_small_03/subpath/nonlinear"]
+CG_converged = true
+IP_final = 133553.0
+LP_final = 133553.0
+LP_first = 116567.80434782611

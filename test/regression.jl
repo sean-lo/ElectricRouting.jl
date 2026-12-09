@@ -1,20 +1,26 @@
 # Regression check for refactors: runs small multidepot instances through all
-# pricing methods and checks invariants that must hold for any correct
-# implementation, plus (optionally) exact agreement with a frozen baseline.
+# pricing methods, with linear and with nonlinear charging (the default
+# montoya_charging_function), and checks invariants that must hold for any
+# correct implementation, plus (optionally) exact agreement with a frozen
+# baseline. Runs are keyed "instance/method" (linear charging) and
+# "instance/method/nonlinear".
 #
 # Always checked (failure = bug):
 #   1. First-round CGLP objective (initial ng-relaxation, no cuts) equals the
-#      baseline and is the same for all methods. It is the optimum of a fixed
-#      LP, so it does not depend on column order or the pricing method.
-#   2. If CG converged (exact pricing): final CGLP ≤ best known solution (BKS)
-#      in data/evrptw_multidepot/Solutions. BKS routes are elementary, so they
-#      are feasible for the ng-relaxation and SR3 cuts.
+#      baseline and is the same for all methods with the same charging. It is
+#      the optimum of a fixed LP, so it does not depend on column order or the
+#      pricing method.
+#   2. Linear charging, if CG converged (exact pricing): final CGLP ≤ best
+#      known solution (BKS) in data/evrptw_multidepot/Solutions. BKS routes are
+#      elementary, so they are feasible for the ng-relaxation and SR3 cuts. The
+#      BKS are for linear charging, so this does not apply to nonlinear runs.
 #   3. Final CGLP ≤ final CGIP.
 #   4. The CGIP solution is a valid solution (check_solution_feasibility).
 #   5. Every generated column is feasible (check_path_feasibility).
 # Reported only (checked with --strict): final CGLP/CGIP equal to the baseline.
 # These can legitimately change when a refactor changes the column pool or cut
-# selection. The CGIP-vs-BKS gap is always reported only: CGIP is a heuristic.
+# selection. The CGIP-vs-BKS gap is always reported only: CGIP is a heuristic,
+# and for nonlinear runs it compares with the linear-charging BKS.
 #
 # Usage (from the repo root):
 #   julia --project=. test/regression.jl                    # check invariants
@@ -37,6 +43,7 @@ const INSTANCES = [
     "016_08_big_01", "016_08_big_02", "016_08_big_03",
 ]
 const METHODS = ["subpath", "monodirectional", "bidirectional"]
+const CHARGING = [false, true] # use_nonlinear_charging
 const RTOL = 1e-6
 
 # Settings of experiments/multidepot/03a, which produced data/evrptw_multidepot/Solutions
@@ -44,7 +51,6 @@ const N_VEHICLES = 10
 const CG_KWARGS = (
     use_time_windows = true,
     use_load = true,
-    use_nonlinear_charging = false,
     use_pruned_graph = true,
     pricing_exploration_method = "breadthfirst",
     ngroute_neighborhood_size = 5,
@@ -67,22 +73,27 @@ function read_bks(instance::String)
     return minimum(costs)
 end
 
-function run_one(instance::String, method::String, env)
+run_key(instance, method, nonlinear) = nonlinear ? "$(instance)/$(method)/nonlinear" : "$(instance)/$(method)"
+
+function run_one(instance::String, method::String, nonlinear::Bool, env)
     data = read_evrptw_instance(instance, N_VEHICLES, 1; multidepot = true, data_dir = DATA_DIR)
     graph = generate_graph_from_data(data)
     res = path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
-        data, graph; Env = env, method = method, CG_KWARGS...,
+        data, graph; Env = env, method = method, use_nonlinear_charging = nonlinear, CG_KWARGS...,
     )
     (CGLP_all_results, CGIP_all_results, CG_all_params, _, _, _, some_paths, _, _, _) = res
+    charging_function = nonlinear ? montoya_charging_function(data.B) : LinearCharging()
     column_failures = check_paths_feasibility(
         some_paths, data;
         use_load = CG_KWARGS.use_load,
         use_time_windows = CG_KWARGS.use_time_windows,
+        charging_function = charging_function,
     )
     (_, solution_errors, solution_warnings) = check_solution_feasibility(
         CGIP_all_results[end]["paths"], data;
         use_load = CG_KWARGS.use_load,
         use_time_windows = CG_KWARGS.use_time_windows,
+        charging_function = charging_function,
     )
     return Dict(
         "LP_first" => CGLP_all_results[1]["objective"],
@@ -102,12 +113,12 @@ function main(args)
     env = Gurobi.Env()
 
     results = Dict{String, Any}()
-    for instance in INSTANCES, method in METHODS
-        key = "$(instance)/$(method)"
-        t = @elapsed r = run_one(instance, method, env)
+    for nonlinear in CHARGING, instance in INSTANCES, method in METHODS
+        key = run_key(instance, method, nonlinear)
+        t = @elapsed r = run_one(instance, method, nonlinear, env)
         results[key] = r
         bks = read_bks(instance)
-        @printf("%-32s LP1 %10.1f  LP %10.1f  IP %10.1f  BKS %10.1f  IP gap to BKS %6.2f%%  cols %5d  (%.1f s)\n",
+        @printf("%-42s LP1 %10.1f  LP %10.1f  IP %10.1f  BKS %10.1f  IP gap to BKS %6.2f%%  cols %5d  (%.1f s)\n",
             key, r["LP_first"], r["LP_final"], r["IP_final"], bks,
             100 * (r["IP_final"] - bks) / bks, r["n_columns"], t)
         foreach(w -> println("    warning: ", w), r["solution_warnings"])
@@ -129,19 +140,21 @@ function main(args)
     failed = String[]
     notes = String[]
     for (key, r) in sort(collect(results); by = first)
-        (instance, method) = String.(split(key, "/"))
+        parts = String.(split(key, "/"))
+        (instance, method) = (parts[1], parts[2])
+        nonlinear = length(parts) == 3
         b = baseline[key]
         bks = read_bks(instance)
         # 1. first-round LP: baseline and cross-method agreement
         if !isapprox(r["LP_first"], b["LP_first"]; rtol = RTOL)
             push!(failed, "$key: LP_first = $(r["LP_first"]), baseline $(b["LP_first"])")
         end
-        subpath = results["$(instance)/subpath"]
+        subpath = results[run_key(instance, "subpath", nonlinear)]
         if method != "subpath" && !isapprox(r["LP_first"], subpath["LP_first"]; rtol = RTOL)
             push!(failed, "$key: LP_first = $(r["LP_first"]) differs from subpath: $(subpath["LP_first"])")
         end
-        # 2. valid lower bound
-        if r["CG_converged"] && r["LP_final"] > bks * (1 + RTOL)
+        # 2. valid lower bound (linear charging)
+        if !nonlinear && r["CG_converged"] && r["LP_final"] > bks * (1 + RTOL)
             push!(failed, "$key: converged LP_final = $(r["LP_final"]) exceeds BKS $bks")
         end
         # 3. LP ≤ IP
