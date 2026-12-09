@@ -268,6 +268,25 @@ relax_time_windows(data::EVRPData) = EVRPData(
 )
 
 """
+    reverse_data(data::EVRPData)
+
+The reversed instance used for backward labeling (Desaulniers et al. 2016,
+Section 4.1.2): arc `(j, i)` of the reversed instance has the cost, travel
+time and charge of arc `(i, j)` of `data`, and the time window `[α_i, β_i]`
+of each node becomes `[-β_i, -α_i]`. With partial recharges, a route is
+feasible in `data` if and only if its reverse is feasible in the reversed
+instance, with the same cost.
+"""
+reverse_data(data::EVRPData) = EVRPData(
+    data;
+    c = permutedims(data.c),
+    t = permutedims(data.t),
+    q = permutedims(data.q),
+    α = -data.β,
+    β = -data.α,
+)
+
+"""
     EVRPGraph(G, A, min_t, min_q)
 
 The arcs that pricing may use, as a directed graph `G` and as the arc set `A`,
@@ -1075,6 +1094,19 @@ function compute_return_bounds(G::SimpleDiGraph{Int}, data::EVRPData)
     min_t = dijkstra_shortest_paths(G_reverse, collect(data.N_depots), permutedims(Float64.(data.t))).dists
     min_q = dijkstra_shortest_paths(G_reverse, collect(data.N_depots_charging), permutedims(Float64.(data.q))).dists
     return (min_t, min_q)
+end
+
+"""
+    reverse_graph(graph::EVRPGraph, reversed_data::EVRPData)
+
+The graph of the reversed instance `reversed_data = reverse_data(data)`: every
+arc of `graph` reversed, with pruning bounds recomputed for the reversed
+instance.
+"""
+function reverse_graph(graph::EVRPGraph, reversed_data::EVRPData)
+    G = reverse(graph.G)
+    A = Set{Tuple{Int, Int}}((j, i) for (i, j) in graph.A)
+    return EVRPGraph(G, A, compute_return_bounds(G, reversed_data)...)
 end
 
 function generate_graph_from_data(

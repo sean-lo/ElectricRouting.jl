@@ -64,8 +64,8 @@ function create_new_bpath_label(
         excesses = Float64[],
         slacks = Float64[],
         recharged = 0,
-        time_mincharge = 0.0,
-        time_maxcharge = 0.0,
+        time_mincharge = Float64(data.α[starting_node]),
+        time_maxcharge = Float64(data.α[starting_node]),
         time_maxrecharge = 0.0,
         load = 0,
         ng_fset = ng_fset,
@@ -324,6 +324,9 @@ end
     BPathExtension
 
 Extension of benchmark path labels along graph arcs, for `label_setting!`.
+Labels whose `time_mincharge` exceeds `time_threshold` are kept but not
+extended (the midpoint of bidirectional labeling; `Inf` for monodirectional
+labeling).
 """
 struct BPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     data::EVRPData
@@ -332,6 +335,7 @@ struct BPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     settings::S
     ng_neighborhoods::BitMatrix
     cuts::C
+    time_threshold::Float64
 end
 
 label_successors(ext::BPathExtension, node::Int, ::BPathLabel) = setdiff(outneighbors(ext.graph.G, node), node)
@@ -343,7 +347,10 @@ extend_label(ext::BPathExtension, p::BPathLabel, node::Int, next_node::Int) = co
 
 label_dominates(ext::BPathExtension, p1::BPathLabel, p2::BPathLabel) = bpath_dominates(p1, p2, ext.settings, ext.cuts)
 
-keep_extending(ext::BPathExtension, node::Int, ::BPathLabel) = !(node in ext.data.N_depots)
+keep_extending(ext::BPathExtension, node::Int, p::BPathLabel) = (
+    !(node in ext.data.N_depots) 
+    && p.time_mincharge ≤ ext.time_threshold
+)
 
 function generate_path_labels_from_node(
     data::EVRPData,
@@ -356,6 +363,7 @@ function generate_path_labels_from_node(
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
+    time_threshold::Float64 = Inf,
 )
 
     start_time = time()
@@ -380,7 +388,7 @@ function generate_path_labels_from_node(
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
     add_state_to_unexplored_states!(unexplored_states, vkey)
-    ext = BPathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts)
+    ext = BPathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts, time_threshold)
     timed_out = label_setting!(
         path_labels, unexplored_states, ext;
         start_time = start_time, time_limit = time_limit,
