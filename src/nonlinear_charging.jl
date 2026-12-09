@@ -439,3 +439,103 @@ function charge_envelope_forward(f::PiecewiseLinearFunction, G::PiecewiseLinearF
     grid = pwl_grid(0.0, Float64(B), m.xs, G.xs)
     return PiecewiseLinearFunction(grid, [G(y) + m(y) for y in grid])
 end
+
+"""
+    reflect_charging_time(G, B)
+
+The charging-time function of the reversed instance: G̃(y) = G(B) - G(B - y)
+on [0, B], for `G` the time needed to charge from empty to each state of
+charge in [0, B].
+
+A feasible route can be scheduled to end with an empty battery (charge less at
+its last station), and then the reversed route has state of charge B - y
+wherever the route has y (Desaulniers et al. 2016, Section 4.1.2). Charging
+from a to b takes G(b) - G(a) in the route and G̃(B - a) - G̃(B - b), the same,
+in the reversed route. So a route is feasible under G exactly when the
+reversed route is feasible under G̃ in the reversed instance (`reverse_data`),
+and backward labeling is forward labeling there. G̃ is concave when G is
+convex; `charge_envelope_forward` needs neither.
+"""
+function reflect_charging_time(G::PiecewiseLinearFunction, B::Real)
+    @assert G.xs[1] == 0 && G.xs[end] ≥ B - TIME_CHARGE_TOL
+    xs = pwl_grid(0.0, Float64(B), B .- G.xs)
+    G_B = G(B)
+    return PiecewiseLinearFunction(xs, [G_B - G(B - y) for y in xs])
+end
+
+"""
+    pwl_dominates(f1, f2)
+
+Whether f1(y) ≤ f2(y) wherever `f2` is defined, for functions of the state of
+charge defined on intervals [0, y_max]: the domain of `f2` lies in that of
+`f1`, and the inequality holds at the breakpoints of both in it, between which
+both are linear. Condition (25) of Nafstad et al. (2025), with the tolerance
+TIME_CHARGE_TOL.
+"""
+function pwl_dominates(f1::PiecewiseLinearFunction, f2::PiecewiseLinearFunction)
+    y_max = f2.xs[end]
+    if f1.xs[end] < y_max - TIME_CHARGE_TOL
+        return false
+    end
+    for (x, y) in zip(f2.xs, f2.ys)
+        if f1(x) > y + TIME_CHARGE_TOL
+            return false
+        end
+    end
+    for x in f1.xs
+        if x > y_max
+            break
+        end
+        if f1(x) > f2(x) + TIME_CHARGE_TOL
+            return false
+        end
+    end
+    return true
+end
+
+"""
+    min_join_time(f, f_rev, q, t, B)
+
+Joining, along an arc (i, j) with energy `q` and travel time `t`, a forward
+label at i (earliest departure `f(y)` from i with state of charge y) and a
+label of the reversed instance at j (earliest reversed departure `f_rev(ỹ)`
+from j, in reversed time and charge; see `reflect_charging_time`). Returns the
+minimum over the arrival charge y at j of
+
+    f(y + q) + t + f_rev(B - y),
+
+the earliest arrival at j minus the latest arrival that the rest of the route
+allows with charge y. The joined route is feasible iff it is at most 0 (up to
+TIME_CHARGE_TOL); `Inf` if no arrival charge is in both domains. The function
+is linear between the breakpoints of both labels, so it is minimized at one
+of them.
+"""
+function min_join_time(
+    f::PiecewiseLinearFunction,
+    f_rev::PiecewiseLinearFunction,
+    q::Real,
+    t::Real,
+    B::Real,
+)
+    lo = max(0.0, B - f_rev.xs[end])
+    hi = f.xs[end] - q
+    if lo > hi + TIME_CHARGE_TOL
+        return Inf
+    end
+    hi = max(hi, lo)
+    gap(y) = f(y + q) + t + f_rev(B - y)
+    best = min(gap(lo), gap(hi))
+    for x in f.xs
+        y = x - q
+        if lo < y < hi
+            best = min(best, gap(y))
+        end
+    end
+    for x in f_rev.xs
+        y = B - x
+        if lo < y < hi
+            best = min(best, gap(y))
+        end
+    end
+    return best
+end
