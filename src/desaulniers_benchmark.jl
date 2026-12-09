@@ -596,6 +596,7 @@ function solve_pricing_problem(
             0, # n_negative_path_labels
             0.0, # subpath_labels_time
             path_labels_time,
+            Dict{Int, Float64}(), # min_reduced_cost
         )
     end
     
@@ -613,5 +614,6 @@ function solve_pricing_problem(
         negative_path_labels_count, 
         0.0, # subpath_labels_time
         path_labels_time,
+        min_reduced_costs(path_labels),
     )
 end

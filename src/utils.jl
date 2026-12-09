@@ -319,8 +319,10 @@ struct Bidirectional <: PricingMethod end
 
 Output of one call to `solve_pricing_problem`: whether it timed out, the
 generated paths with negative reduced cost (keyed by their start and end
-states), the number of negative-reduced-cost path labels, and the time spent
-generating subpath labels (0 for path-based labeling) and path labels.
+states), the number of negative-reduced-cost path labels, the time spent
+generating subpath labels (0 for path-based labeling) and path labels, and
+the minimum reduced cost of the routes from each start depot (see
+`min_reduced_costs`; empty if timed out).
 """
 struct PricingResult
     timed_out::Bool
@@ -331,6 +333,28 @@ struct PricingResult
     n_negative_path_labels::Int
     subpath_labels_time::Float64
     path_labels_time::Float64
+    min_reduced_cost::Dict{Int, Float64}
+end
+
+"""
+    min_reduced_costs(all_path_labels)
+
+Minimum reduced cost of the routes from each start depot, given the
+nondominated path labels `all_path_labels[start_depot][end_depot]` at the
+end of labeling (buckets sorted by reduced cost, cut duals included). The
+empty route at a start depot is among the labels, with reduced cost 0, so
+the minimum is at most 0 at depots where it is kept.
+"""
+function min_reduced_costs(
+    all_path_labels::Dict{Int, Dict{Int, SortedDict{K, L, Base.Order.ForwardOrdering}}},
+) where {K <: Tuple, L <: Label}
+    return Dict{Int, Float64}(
+        start_depot => minimum(
+            (first(values(bucket)).cost for bucket in values(labels) if !isempty(bucket));
+            init = Inf,
+        )
+        for (start_depot, labels) in pairs(all_path_labels)
+    )
 end
 
 function solve_pricing_problem(::Bidirectional, args...; kwargs...)
