@@ -283,6 +283,31 @@ function bpath_dominates(
     return bitvector_dominates(p1.ng_fset, p2.ng_fset)
 end
 
+"""
+    BPathExtension
+
+Extension of benchmark path labels along graph arcs, for `label_setting!`.
+"""
+struct BPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
+    data::EVRPData
+    graph::EVRPGraph
+    modified_costs::Matrix{Float64}
+    settings::S
+    ng_neighborhoods::BitMatrix
+    cuts::C
+end
+
+label_successors(ext::BPathExtension, node::Int, ::BPathLabel) = setdiff(outneighbors(ext.graph.G, node), node)
+
+extend_label(ext::BPathExtension, p::BPathLabel, node::Int, next_node::Int) = compute_new_bpath(
+    p, ext.data, ext.graph, ext.modified_costs, node, next_node,
+    ext.settings, ext.ng_neighborhoods, ext.cuts,
+)
+
+label_dominates(ext::BPathExtension, p1::BPathLabel, p2::BPathLabel) = bpath_dominates(p1, p2, ext.settings, ext.cuts)
+
+keep_extending(ext::BPathExtension, node::Int, ::BPathLabel) = !(node in ext.data.N_depots)
+
 function generate_path_labels_from_node(
     data::EVRPData,
     graph::EVRPGraph,
@@ -318,49 +343,12 @@ function generate_path_labels_from_node(
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
     add_state_to_unexplored_states!(unexplored_states, vkey)
-    dominates = (p1, p2) -> bpath_dominates(p1, p2, settings, cuts)
-
-    while !isempty(unexplored_states)
-        if time() - start_time > time_limit
-            return (true, path_labels)
-        end
-
-        # Retrieve most promising unexplored state
-        current_vkey = get_next_state!(unexplored_states)
-        current_node = current_vkey[end][end]
-        if !(current_vkey in keys(path_labels[current_node]))
-            continue
-        end
-
-        current_path = path_labels[current_node][current_vkey]
-        for next_node in setdiff(outneighbors(graph.G, current_node), current_node)
-            (feasible, new_path) = compute_new_bpath(
-                current_path,
-                data,
-                graph,
-                modified_costs,
-                current_node,
-                next_node,
-                settings,
-                ng_neighborhoods, 
-                cuts,
-            )
-            !feasible && continue
-
-            new_vkey = get_vkey(new_path)
-            added = add_label_to_collection!(
-                path_labels[next_node],
-                new_path,
-                new_vkey,
-                dominates,
-            )
-            if added && !(next_node in data.N_depots)
-                add_state_to_unexplored_states!(unexplored_states, new_vkey)
-            end
-        end
-    end
-
-    return (false, path_labels)
+    ext = BPathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts)
+    timed_out = label_setting!(
+        path_labels, unexplored_states, ext;
+        start_time = start_time, time_limit = time_limit,
+    )
+    return (timed_out, path_labels)
 
 end
 

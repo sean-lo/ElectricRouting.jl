@@ -332,6 +332,31 @@ function subpath_dominates(
 end
 
 
+"""
+    SubpathExtension
+
+Extension of subpath labels along graph arcs, for `label_setting!`.
+"""
+struct SubpathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
+    data::EVRPData
+    graph::EVRPGraph
+    modified_costs::Matrix{Float64}
+    settings::S
+    ng_neighborhoods::BitMatrix
+    cuts::C
+end
+
+label_successors(ext::SubpathExtension, node::Int, ::SubpathLabel) = setdiff(outneighbors(ext.graph.G, node), node)
+
+extend_label(ext::SubpathExtension, s::SubpathLabel, node::Int, next_node::Int) = compute_new_subpath(
+    s, ext.data, ext.graph, ext.modified_costs, node, next_node,
+    ext.settings, ext.ng_neighborhoods, ext.cuts,
+)
+
+label_dominates(ext::SubpathExtension, s1::SubpathLabel, s2::SubpathLabel) = subpath_dominates(s1, s2, ext.settings, ext.cuts)
+
+keep_extending(ext::SubpathExtension, node::Int, ::SubpathLabel) = node in ext.data.N_customers
+
 function generate_subpath_labels_from_node(
     data::EVRPData,
     graph::EVRPGraph,
@@ -368,48 +393,13 @@ function generate_subpath_labels_from_node(
     vkey = get_vkey(s)
     subpath_labels[starting_node][vkey] = s
     add_state_to_unexplored_states!(unexplored_states, vkey)
-    dominates = (s1, s2) -> subpath_dominates(s1, s2, settings, cuts)
-
-    # Iterate over unextended labels
-    while !isempty(unexplored_states)
-        if time() - start_time > time_limit
-            return (true, subpath_labels)
-        end
-        # Retrieve most promising unexplored state
-        current_vkey = get_next_state!(unexplored_states)
-        current_node = current_vkey[end][end]
-        if !(current_vkey in keys(subpath_labels[current_node]))
-            continue
-        end
-
-        current_subpath = subpath_labels[current_node][current_vkey]
-        for next_node in setdiff(outneighbors(graph.G, current_node), current_node)
-            # Check feasibility and create new subpath
-            (feasible, new_subpath) = compute_new_subpath(
-                current_subpath,
-                data,
-                graph,
-                modified_costs,
-                current_node,
-                next_node,
-                settings,
-                ng_neighborhoods,
-                cuts,
-            )
-            !feasible && continue
-
-            new_vkey = get_vkey(new_subpath)
-            added = add_label_to_collection!(
-                subpath_labels[next_node],
-                new_subpath,
-                new_vkey,
-                dominates,
-            )
-
-            if added && next_node in data.N_customers
-                add_state_to_unexplored_states!(unexplored_states, new_vkey)
-            end
-        end
+    ext = SubpathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts)
+    timed_out = label_setting!(
+        subpath_labels, unexplored_states, ext;
+        start_time = start_time, time_limit = time_limit,
+    )
+    if timed_out
+        return (true, subpath_labels)
     end
 
     # Cleanup
@@ -720,6 +710,46 @@ function ppath_dominates(
 end
 
 
+"""
+    PPathExtension
+
+Extension of path labels by a subpath to the next station or depot, for
+`label_setting!`. Successors are `(next_node, subpath)` pairs.
+"""
+struct PPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
+    data::EVRPData
+    graph::EVRPGraph
+    subpath_labels::Dict{
+        Int,
+        Dict{
+            Int,
+            SortedDict{
+                SUBPATH_VKEY_TYPE,
+                SubpathLabel,
+                Base.Order.ForwardOrdering,
+            },
+        },
+    }
+    settings::S
+    cuts::C
+end
+
+label_successors(ext::PPathExtension, node::Int, ::PPathLabel) = (
+    (next_node, s)
+    for next_node in ext.data.N_depots_charging
+    for s in values(ext.subpath_labels[node][next_node])
+)
+
+successor_node(::PPathExtension, (next_node, _)::Tuple{Int, SubpathLabel}) = next_node
+
+extend_label(ext::PPathExtension, p::PPathLabel, node::Int, (next_node, s)::Tuple{Int, SubpathLabel}) = compute_new_path(
+    p, ext.data, ext.graph, node, next_node, s, ext.settings, ext.cuts,
+)
+
+label_dominates(ext::PPathExtension, p1::PPathLabel, p2::PPathLabel) = ppath_dominates(p1, p2, ext.settings, ext.cuts)
+
+keep_extending(ext::PPathExtension, node::Int, ::PPathLabel) = node in ext.data.N_charging
+
 function generate_path_labels_from_node(
     data::EVRPData, 
     graph::EVRPGraph,
@@ -764,52 +794,12 @@ function generate_path_labels_from_node(
     vkey = get_vkey(p)
     path_labels[starting_node][vkey] = p
     add_state_to_unexplored_states!(unexplored_states, vkey)
-    dominates = (p1, p2) -> ppath_dominates(p1, p2, settings, cuts)
-
-    # Iterate over unextended labels
-    while !isempty(unexplored_states)
-        if time() - start_time > time_limit
-            return (true, path_labels)
-        end
-
-        # Retrieve most promising unexplored state
-        current_vkey = get_next_state!(unexplored_states)
-        current_node = current_vkey[end][end]
-        if !(current_vkey in keys(path_labels[current_node]))
-            continue
-        end
-
-        current_path = path_labels[current_node][current_vkey]
-        for next_node in data.N_depots_charging
-            for (_, s) in pairs(subpath_labels[current_node][next_node])
-                (feasible, new_path) = compute_new_path(
-                    current_path,
-                    data,
-                    graph,
-                    current_node,
-                    next_node,
-                    s,
-                    settings,
-                    cuts,
-                )
-                !feasible && continue
-                
-                new_vkey = get_vkey(new_path)
-
-                added = add_label_to_collection!(
-                    path_labels[next_node],
-                    new_path,
-                    new_vkey,
-                    dominates,
-                )
-                if added && next_node in data.N_charging
-                    add_state_to_unexplored_states!(unexplored_states, new_vkey)
-                end
-            end
-        end
-    end
-
-    return (false, path_labels)
+    ext = PPathExtension(data, graph, subpath_labels, settings, cuts)
+    timed_out = label_setting!(
+        path_labels, unexplored_states, ext;
+        start_time = start_time, time_limit = time_limit,
+    )
+    return (timed_out, path_labels)
 end
 
 

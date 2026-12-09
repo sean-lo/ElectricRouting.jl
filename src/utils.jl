@@ -1441,6 +1441,73 @@ function add_state_to_unexplored_states!(
     push!(unexplored_states, state)
 end
 
+"""
+    LabelExtension
+
+The algorithm-specific part of a labeling algorithm run by `label_setting!`.
+A concrete subtype holds what extending a label needs (data, graph, costs,
+settings, cuts) and has methods for:
+
+- `label_successors(ext, node, label)`: what `label`, at `node`, can be
+  extended with;
+- `successor_node(ext, successor)`: the node an extension ends at (by default
+  the successor itself, a node);
+- `extend_label(ext, label, node, successor)`: `(feasible, new_label)`;
+- `label_dominates(ext, l1, l2)`: whether `l1` dominates `l2`;
+- `keep_extending(ext, node, label)`: whether a new label at `node` is
+  extended further;
+- `label_node(ext, vkey)`: the node a label with key `vkey` is at (by default
+  the last node of a forward label).
+"""
+abstract type LabelExtension end
+
+successor_node(::LabelExtension, next_node::Int) = next_node
+label_node(::LabelExtension, vkey::Tuple) = vkey[end][end]
+
+"""
+    label_setting!(labels, unexplored_states, ext; start_time, time_limit)
+
+Extend the labels whose keys are in `unexplored_states` until none are left,
+keeping in `labels[node]` the nondominated labels at each node. Return `true`
+if the time limit, counted from `start_time`, was reached.
+"""
+function label_setting!(
+    labels::Dict{Int, SortedDict{K, L, Base.Order.ForwardOrdering}},
+    unexplored_states,
+    ext::LabelExtension,
+    ;
+    start_time::Float64 = time(),
+    time_limit::Float64 = Inf,
+) where {K <: Tuple, L <: Label}
+    dominates = (l1, l2) -> label_dominates(ext, l1, l2)
+    while !isempty(unexplored_states)
+        if time() - start_time > time_limit
+            return true
+        end
+
+        # Retrieve most promising unexplored state
+        current_vkey = get_next_state!(unexplored_states)
+        current_node = label_node(ext, current_vkey)
+        if !haskey(labels[current_node], current_vkey)
+            continue
+        end
+
+        current_label = labels[current_node][current_vkey]
+        for successor in label_successors(ext, current_node, current_label)
+            (feasible, new_label) = extend_label(ext, current_label, current_node, successor)
+            !feasible && continue
+
+            next_node = successor_node(ext, successor)
+            new_vkey = get_vkey(new_label)
+            added = add_label_to_collection!(labels[next_node], new_label, new_vkey, dominates)
+            if added && keep_extending(ext, next_node, new_label)
+                add_state_to_unexplored_states!(unexplored_states, new_vkey)
+            end
+        end
+    end
+    return false
+end
+
 
 function plot_instance(
     data::EVRPData,
