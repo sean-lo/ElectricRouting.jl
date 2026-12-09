@@ -4,7 +4,7 @@
 using Test
 using ElectricRouting
 using ElectricRouting: create_new_npath_label, compute_new_npath, npath_dominates,
-    convert_npath_label_to_path, NoCuts
+    convert_npath_label_to_path, NoCuts, reverse_data, reflect_charging_time, min_join_time
 
 const DATA_DIR = joinpath(@__DIR__, "..", "data", "evrptw_multidepot")
 
@@ -86,6 +86,29 @@ end
         @test a.charge_start ≈ 100 && a.charge_end ≈ 3300
         @test path.subpaths[end].current_charge ≈ 0 atol = 1e-6
         @test check_path_feasibility(path, data; charging_function = g)[1]
+    end
+
+    @testset "joining forward and reversed labels" begin
+        # Joining the forward label of nodes[1:k] with the reversed-instance
+        # label of the rest (under the reflected G) along arc (nodes[k],
+        # nodes[k+1]) gives a feasible route exactly when the route is.
+        Gt = reflect_charging_time(G, B)
+        m = length(nodes)
+        for β_2 in 8500:50:9600
+            data = instance(β_2)
+            rdata = reverse_data(data)
+            feasible = !isnothing(npath_label(nodes, data, G, settings))
+            for k in 1:m-1
+                p = npath_label(nodes[1:k], data, G, settings)
+                b = npath_label(reverse(nodes)[1:m-k], rdata, Gt, settings)
+                (i, j) = (nodes[k], nodes[k+1])
+                joined = (
+                    !isnothing(p) && !isnothing(b)
+                    && min_join_time(p.f, b.f, data.q[i, j], data.t[i, j], B) ≤ 1e-6
+                )
+                @test joined == feasible
+            end
+        end
     end
 
     @testset "dominance" begin

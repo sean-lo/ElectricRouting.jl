@@ -506,3 +506,265 @@ function solve_pricing_problem(
         min_reduced_costs(path_labels),
     )
 end
+
+"""
+    npath_earliest_arrival(f, data, i, j)
+
+Earliest time at `j` (with any state of charge) after leaving `i` with
+earliest departure function `f`: f(0) of the label extended along `(i, j)`,
+since charging at `j` does not change the earliest time. `Inf` if the arc is
+infeasible.
+"""
+@inline function npath_earliest_arrival(f::PiecewiseLinearFunction, data::EVRPData, i::Int, j::Int)
+    q = data.q[i, j]
+    if f.xs[end] < q - TIME_CHARGE_TOL
+        return Inf
+    end
+    arrival = max(Float64(data.α[j]), f(q) + data.t[i, j])
+    return arrival > data.β[j] + TIME_CHARGE_TOL ? Inf : arrival
+end
+
+"""
+    merge_npath_labels(data, graph, modified_costs, settings, cuts, fwd_labels, bwd_labels, time_threshold)
+
+Join forward labels `fwd_labels[start_depot][i]` with labels of the reversed
+instance (under the reflected charging-time function) `bwd_labels[end_depot][j]`
+along arcs `(i, j)` of `graph`, as `merge_bpath_labels` does for linear
+charging: each route is joined once, at the arc where its forward labels pass
+`time_threshold` (or at its last arc), and each forward label gives its
+cheapest joined route. The time and charge test is `min_join_time`: some
+arrival charge at `j` must fit both halves.
+
+Returns the minimum reduced cost of the routes from each start depot (at most
+0) and the routes with negative reduced cost, as `(reduced cost, nodes)`.
+"""
+function merge_npath_labels(
+    data::EVRPData,
+    graph::EVRPGraph,
+    modified_costs::Matrix{Float64},
+    settings::ProblemSettings,
+    cuts::CutFamily,
+    fwd_labels::Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}},
+    bwd_labels::Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}},
+    time_threshold::Float64,
+)
+    min_reduced_cost = Dict{Int, Float64}(o => 0.0 for o in keys(fwd_labels))
+    routes = Tuple{Float64, Vector{Int}}[]
+    for (o, fwd) in pairs(fwd_labels)
+        for i in data.N_nodes
+            # labels at a depot other than o are complete routes
+            if i in data.N_depots && i != o
+                continue
+            end
+            fwd_i = fwd[i]
+            isempty(fwd_i) && continue
+            successors = [j for j in outneighbors(graph.G, i) if j != i]
+            # lower bound on c_ij + b.cost over the arcs out of i: buckets are
+            # sorted by cost, and cuts only add to the cost
+            min_completion_cost = minimum(
+                (
+                    modified_costs[i, j] + first(values(bwd[j])).cost
+                    for j in successors
+                    for (d, bwd) in pairs(bwd_labels)
+                    if !(j in data.N_depots && j != d) && !isempty(bwd[j])
+                );
+                init = Inf,
+            )
+            for p in values(fwd_i)
+                if p.cost + min_completion_cost ≥ 0
+                    break
+                end
+                # at o, only the initial label; the others are complete routes
+                if i == o && length(p.nodes) > 1
+                    continue
+                end
+                if p.f.ys[1] > time_threshold
+                    continue
+                end
+                best_cost = 0.0
+                best_b = nothing
+                for j in successors
+                    arrival = npath_earliest_arrival(p.f, data, i, j)
+                    if arrival == Inf
+                        continue
+                    end
+                    if arrival ≤ time_threshold && !(j in data.N_depots)
+                        continue
+                    end
+                    c_ij = modified_costs[i, j]
+                    for (d, bwd) in pairs(bwd_labels)
+                        if j in data.N_depots && j != d
+                            continue
+                        end
+                        for b in values(bwd[j])
+                            cost = p.cost + c_ij + b.cost
+                            if cost ≥ 0
+                                break
+                            end
+                            # at d, only the initial label
+                            if j == d && length(b.nodes) > 1
+                                continue
+                            end
+                            if settings.use_load && p.load + b.load > data.C
+                                continue
+                            end
+                            if bitvectors_intersect(p.ng_fset, b.ng_fset)
+                                continue
+                            end
+                            cost += concat_cut_cost(p, b, cuts)
+                            if cost ≥ best_cost
+                                continue
+                            end
+                            if min_join_time(p.f, b.f, data.q[i, j], data.t[i, j], data.B) > TIME_CHARGE_TOL
+                                continue
+                            end
+                            best_cost = cost
+                            best_b = b
+                        end
+                    end
+                end
+                if !isnothing(best_b)
+                    min_reduced_cost[o] = min(min_reduced_cost[o], best_cost)
+                    n_arcs = length(p.nodes) + length(best_b.nodes) - 1
+                    if best_cost < -1e-3 * n_arcs
+                        push!(routes, (best_cost, vcat(p.nodes, reverse(best_b.nodes))))
+                    end
+                end
+            end
+        end
+    end
+    return (min_reduced_cost, routes)
+end
+
+"""
+    replay_npath(nodes, data, modified_costs, G, settings, ng_neighborhoods, cuts)
+
+The forward label of the route `nodes`, built arc by arc with
+`compute_new_npath`. Errors if the route is infeasible.
+"""
+function replay_npath(
+    nodes::Vector{Int},
+    data::EVRPData,
+    modified_costs::Matrix{Float64},
+    G::PiecewiseLinearFunction,
+    settings::ProblemSettings,
+    ng_neighborhoods::BitMatrix,
+    cuts::CutFamily,
+)
+    p = create_new_npath_label(nodes[1], data; n_cuts = num_cuts(cuts))
+    for k in 2:length(nodes)
+        (feasible, p) = compute_new_npath(
+            p, data, modified_costs, G, nodes[k-1], nodes[k],
+            settings, ng_neighborhoods, cuts,
+        )
+        if !feasible
+            error("Route $nodes is infeasible at arc ($(nodes[k-1]), $(nodes[k])).")
+        end
+    end
+    return p
+end
+
+"""
+    solve_pricing_problem(::Bidirectional, data, graph, settings, modified_costs, λ; ...)
+
+Bidirectional labeling for nonlinear charging, as Nafstad et al. (2025) but
+with backward labels computed as forward labels of the reversed instance
+(`reverse_data`, `reverse_graph`, transposed modified costs) under the
+reflected charging-time function (`reflect_charging_time`). Forward labels
+from each start depot are extended while their earliest time f(0) is at most
+the midpoint T/2, reversed labels from each end depot while theirs is at
+most -T/2. They are joined by `merge_npath_labels`, and each route with
+negative reduced cost is rebuilt forward by `replay_npath`, which checks its
+feasibility and reduced cost.
+"""
+function solve_pricing_problem(
+    ::Bidirectional,
+    data::EVRPData,
+    graph::EVRPGraph,
+    settings::ProblemSettings{<:PiecewiseLinearIncreasingConcaveFunction},
+    modified_costs::Matrix{Float64},
+    λ::Dict{NTuple{3, Int}, Float64},
+    ;
+    pricing_exploration_method::ExplorationMethod = BestFirst(),
+    ng_neighborhoods::BitMatrix,
+    time_limit::Float64 = Inf,
+)
+    start_time = time()
+
+    # The labels read time windows from data
+    if !settings.use_time_windows
+        data = relax_time_windows(data)
+    end
+
+    cuts = prepare_cuts(λ, data.n_nodes)
+    G = PiecewiseLinearFunction(invert(settings.charging_function), data.B)
+
+    # Midpoint of the planning horizon (depots have time windows [0, T])
+    midpoint = data.T / 2
+    reversed_data = reverse_data(data)
+    reversed_graph = reverse_graph(graph, reversed_data)
+    reversed_costs = permutedims(modified_costs)
+    reversed_G = reflect_charging_time(G, data.B)
+
+    fwd_labels = Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}}()
+    bwd_labels = Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}}()
+    timed_out = false
+    for depot in data.N_depots
+        (timed_out, fwd_labels[depot]) = generate_npath_labels_from_node(
+            data, graph, modified_costs, G, depot,
+            settings, ng_neighborhoods, cuts,
+            ;
+            pricing_exploration_method = pricing_exploration_method,
+            time_limit = time_limit - (time() - start_time),
+            time_threshold = midpoint,
+        )
+        timed_out && break
+    end
+    if !timed_out
+        for depot in data.N_depots
+            (timed_out, bwd_labels[depot]) = generate_npath_labels_from_node(
+                reversed_data, reversed_graph, reversed_costs, reversed_G, depot,
+                settings, ng_neighborhoods, cuts,
+                ;
+                pricing_exploration_method = pricing_exploration_method,
+                time_limit = time_limit - (time() - start_time),
+                time_threshold = -midpoint,
+            )
+            timed_out && break
+        end
+    end
+    if timed_out
+        return PricingResult(
+            true, # timed_out
+            Dict{StatePair, Vector{Tuple{Float64, Path}}}(),
+            0, # n_negative_path_labels
+            0.0, # subpath_labels_time
+            round(time() - start_time, digits=3),
+            Dict{Int, Float64}(), # min_reduced_cost
+        )
+    end
+
+    (min_reduced_cost, routes) = merge_npath_labels(
+        data, graph, modified_costs, settings, cuts,
+        fwd_labels, bwd_labels, midpoint,
+    )
+    path_labels_time = round(time() - start_time, digits=3)
+
+    generated_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+    for (cost, nodes) in routes
+        p = replay_npath(nodes, data, modified_costs, G, settings, ng_neighborhoods, cuts)
+        if !isapprox(p.cost, cost; rtol = 1e-9, atol = 1e-6)
+            error("Route $nodes: reduced cost $(p.cost) when rebuilt, $cost when joined.")
+        end
+        add_path_to_generated_paths!(generated_paths, p.cost, convert_npath_label_to_path(p, data, settings))
+    end
+
+    return PricingResult(
+        false, # timed_out
+        generated_paths,
+        length(routes),
+        0.0, # subpath_labels_time
+        path_labels_time,
+        min_reduced_cost,
+    )
+end

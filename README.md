@@ -25,7 +25,7 @@ Please cite this paper as:
 3) Implement column generation on the set-partitioning formulation, augmented with *ng*-routes and subset-row cuts, via the function `path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts()` (found in `src/path_formulation.jl`)
 
 Important arguments:
-- `method::String = "subpath"`: `"subpath"` (our subpath-based labeling), `"monodirectional"` or `"bidirectional"`, where the last two implement the path-based labeling methods of [Desaulniers et al (2016)](https://pubsonline.informs.org/doi/10.1287/opre.2016.1535) for linear charging and, monodirectional only so far, of Nafstad, Desaulniers & Stålhane (2025) for nonlinear charging
+- `method::String = "subpath"`: `"subpath"` (our subpath-based labeling), `"monodirectional"` or `"bidirectional"`, where the last two implement the path-based labeling methods of [Desaulniers et al (2016)](https://pubsonline.informs.org/doi/10.1287/opre.2016.1535) for linear charging and of Nafstad, Desaulniers & Stålhane (2025) for nonlinear charging
 - `use_time_windows::Bool = false`: whether to include time window constraints.
 - `use_load::Bool = false`: whether to include vehicle capacity constraints.
 - Nonlinear charging:

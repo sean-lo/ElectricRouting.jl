@@ -850,7 +850,7 @@ function solve_pricing_problem(
     ::Bidirectional,
     data::EVRPData,
     graph::EVRPGraph,
-    settings::ProblemSettings,
+    settings::ProblemSettings{LinearCharging},
     modified_costs::Matrix{Float64},
     λ::Dict{NTuple{3, Int}, Float64},
     ;
@@ -858,10 +858,6 @@ function solve_pricing_problem(
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
-
-    if !(settings.charging_function isa LinearCharging)
-        error("Bidirectional labeling with nonlinear charging (Nafstad et al. 2025) is not implemented yet.")
-    end
 
     start_time = time()
 
