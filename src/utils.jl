@@ -197,6 +197,77 @@ struct EVRPData
 end
 
 """
+    EVRPData(data::EVRPData; c, t, q, α, β)
+
+A copy of `data` with the cost, travel time and charge matrices and the time
+windows replaced (each defaults to the one in `data`); all other fields are
+shared with `data`. Used for relaxed time windows and the reversed instance.
+"""
+function EVRPData(
+    data::EVRPData,
+    ;
+    c::Matrix{Int} = data.c,
+    t::Matrix{Int} = data.t,
+    q::Matrix{Int} = data.q,
+    α::Vector{Int} = data.α,
+    β::Vector{Int} = data.β,
+)
+    return EVRPData(
+        data.n_depots,
+        data.n_customers,
+        data.n_vehicles,
+        data.n_charging,
+        data.n_depots_charging,
+        data.n_nodes,
+        data.N_customers,
+        data.N_depots,
+        data.N_vehicles,
+        data.N_charging,
+        data.N_depots_charging,
+        data.N_nodes,
+        data.node_labels,
+        data.depot_pattern,
+        data.customer_pattern,
+        data.charging_pattern,
+        data.xmin,
+        data.xmax,
+        data.ymin,
+        data.ymax,
+        data.customer_coords,
+        data.depot_coords,
+        data.charging_coords,
+        data.coords,
+        data.distances,
+        data.V,
+        data.v_start,
+        data.v_end,
+        c,
+        t,
+        q,
+        data.d,
+        data.C,
+        data.T,
+        α,
+        β,
+        data.inverse_refueling_rate,
+        data.B,
+        data.travel_cost_coeff,
+    )
+end
+
+"""
+    relax_time_windows(data::EVRPData)
+
+A copy of `data` in which every node has the time window [0, T], as used when
+time windows are ignored (`use_time_windows = false`).
+"""
+relax_time_windows(data::EVRPData) = EVRPData(
+    data;
+    α = zeros(Int, data.n_nodes),
+    β = fill(data.T, data.n_nodes),
+)
+
+"""
     EVRPGraph(G, A, min_t, min_q)
 
 The arcs that pricing may use, as a directed graph `G` and as the arc set `A`,

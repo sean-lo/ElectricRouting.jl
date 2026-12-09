@@ -567,6 +567,11 @@ function solve_pricing_problem(
 
     start_time = time()
 
+    # The labels read time windows from data
+    if !settings.use_time_windows
+        data = relax_time_windows(data)
+    end
+
     cuts = prepare_cuts(λ, data.n_nodes)
 
     (timed_out, path_labels_time, path_labels) = generate_path_labels_all(
