@@ -1246,13 +1246,46 @@ function ngroute_update_residue!(
     return
 end
 
+"""
+    sum_over_set_bits(vals, op, a::BitVector, b::BitVector)
+
+Sum of `vals[i]` over the indices `i` whose bit is set in `op(a, b)`, a
+bitwise operation applied chunk by chunk (e.g. `&`), in increasing order of
+`i` and without allocating. `op` must map two zero bits to zero.
+"""
+@inline function sum_over_set_bits(
+    vals::Vector{Float64},
+    op::F,
+    a::BitVector,
+    b::BitVector,
+) where {F}
+    total = 0.0
+    a_chunks = a.chunks
+    b_chunks = b.chunks
+    @inbounds for k in eachindex(a_chunks)
+        w = op(a_chunks[k], b_chunks[k])
+        while w != 0
+            total += vals[64 * (k - 1) + trailing_zeros(w) + 1]
+            w &= w - 1
+        end
+    end
+    return total
+end
+
 function SR3_update_cost!(
     l::Label, # BPathLabel or SubpathLabel
     next_node::Int,
     λvals::Vector{Float64},
     λcust::BitMatrix,
 )
-    l.cost -= sum(λvals[l.cut_flabels .& λcust[:, next_node]])
+    # λvals over the cuts with an odd count so far that contain next_node
+    total = 0.0
+    @inbounds for c in eachindex(λvals)
+        if l.cut_flabels[c] && λcust[c, next_node]
+            total += λvals[c]
+        end
+    end
+    l.cost -= total
     return
 end
 
@@ -1261,7 +1294,11 @@ function SR3_update_cut_flabels!(
     next_node::Int,
     λcust::BitMatrix,
 )
-    l.cut_flabels .⊻= λcust[:, next_node]
+    @inbounds for c in eachindex(l.cut_flabels)
+        if λcust[c, next_node]
+            l.cut_flabels[c] = !l.cut_flabels[c]
+        end
+    end
     return
 end
 
@@ -1351,7 +1388,8 @@ function cost_dominates(
     l2::Label,
     cuts::SR3Cuts,
 )
-    return l1.cost - l2.cost ≤ sum(cuts.vals[l1.cut_flabels .& .~l2.cut_flabels])
+    # cuts.vals over the cuts where l1 has an odd count and l2 an even one
+    return l1.cost - l2.cost ≤ sum_over_set_bits(cuts.vals, (x, y) -> x & ~y, l1.cut_flabels, l2.cut_flabels)
 end
 
 function bitvector_dominates(
