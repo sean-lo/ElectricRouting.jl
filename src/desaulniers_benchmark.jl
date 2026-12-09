@@ -111,10 +111,6 @@ slack and excess used to rebuild the schedule; it allocates nothing.
     t_ij = data.t[current_node, next_node]
     q_ij = data.q[current_node, next_node]
     at_station = current_node in data.N_charging
-    @debug "  Time windows: [$(data.α[next_node]), $(data.β[next_node])]"
-    @debug "  p.time_mincharge: $(p.time_mincharge)"
-    @debug "  p.time_maxcharge: $(p.time_maxcharge)"
-    @debug "  data.t[current_node, next_node]: $t_ij"
 
     if at_station
         slack = max(
@@ -133,10 +129,7 @@ slack and excess used to rebuild the schedule; it allocates nothing.
             )
         )
     end
-    @debug "  slack: $slack"
 
-    @debug "  p.time_maxrecharge: $(p.time_maxrecharge)"
-    @debug "  data.q[current_node, next_node]: $q_ij"
 
     excess = max(
         0,
@@ -146,7 +139,6 @@ slack and excess used to rebuild the schedule; it allocates nothing.
         )
         - (data.B - q_ij),
     )
-    @debug "  excess: $excess"
 
     time_mincharge = max(
         data.α[next_node],
@@ -155,7 +147,6 @@ slack and excess used to rebuild the schedule; it allocates nothing.
     if p.recharged > 0
         time_mincharge += excess
     end
-    @debug "  time_mincharge: $time_mincharge"
 
     if at_station
         time_maxcharge = min(
@@ -174,22 +165,18 @@ slack and excess used to rebuild the schedule; it allocates nothing.
             )
         )
     end
-    @debug "  time_maxcharge: $time_maxcharge"
 
     # Feasibility check
     if time_mincharge > data.β[next_node] + TIME_CHARGE_TOL
-        @debug "  Infeasible due to time windows (after update): $time_mincharge > $(data.β[next_node])"
         return infeasible
     end
     if time_mincharge > time_maxcharge + TIME_CHARGE_TOL
-        @debug "  Infeasible due to time windows (after update): $time_mincharge > $time_maxcharge"
         return infeasible
     end
 
     if p.recharged == 0
         time_maxrecharge = p.time_maxrecharge + q_ij
         if time_maxrecharge > data.B + TIME_CHARGE_TOL
-            @debug "  Infeasible due to battery limits: $time_maxrecharge"
             return infeasible
         end
     else
@@ -202,7 +189,6 @@ slack and excess used to rebuild the schedule; it allocates nothing.
             + q_ij
         )
     end
-    @debug "  time_maxrecharge: $time_maxrecharge"
 
     return (
         feasible = true,
@@ -225,19 +211,15 @@ function compute_new_bpath(
     ng_neighborhoods::BitMatrix,
     cuts::CutFamily,
 )
-    @debug "Computing new path from nodes: $(current_path.nodes) to next_node: $next_node"
 
     # customer service
     if current_path.ng_fset[next_node]
-        @debug "  Infeasible extension from node $current_node to node $next_node (ng-route): $(current_path.ng_fset)"
         return (false, current_path)
     end
 
     # load feasibility
     if settings.use_load
-        @debug "  Current load: $(current_path.load), next customer load: $(data.d[next_node]), Capacity: $(data.C)"
         if current_path.load + data.d[next_node] > data.C
-            @debug "  Infeasible extension (load): $(current_path.load), $(data.d[next_node]), $(data.C)"
             return (false, current_path)
         end
     end
@@ -261,22 +243,18 @@ function compute_new_bpath(
     new_path.time_maxcharge = tc.time_maxcharge
     new_path.time_maxrecharge = tc.time_maxrecharge
 
-    @debug "  modified_costs[current_node,next_node]: $(modified_costs[current_node,next_node])"
     new_path.cost += modified_costs[current_node,next_node]
 
     # Load
     if settings.use_load
         new_path.load += data.d[next_node]
-        @debug "  new_path.load: $(new_path.load)"
     end
 
     # Customer service
     update_path_ngroute!(new_path, next_node, ng_neighborhoods)
-    @debug "  new_path.ng_fset: $(new_path.ng_fset)"
 
     # Cuts
     update_cut_labels!(new_path, next_node, cuts)
-    @debug "  new_path.cut_flabels: $(new_path.cut_flabels)"
 
     return (true, new_path)
 end
