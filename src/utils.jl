@@ -1092,7 +1092,7 @@ function write_instance_evrptw_format(
         println(io, "Vehicle fuel tank capacity /$B_/")
         println(io, "Vehicle load capacity /$C/")
         println(io, "Fuel consumption rate /1.0/")
-        println(io, "Inverse refueling rate /$(inverse_refueling_rate)/")
+        println(io, "Inverse refueling rate /$(data.inverse_refueling_rate)/")
         println(io, "Average Velocity /1.0/")
     end
 
