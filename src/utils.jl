@@ -1055,7 +1055,7 @@ function write_instance_evrptw_format(
     customer_coords = Int.(floor.(data.customer_coords))'
     customer_df[!, :x] .= customer_coords[:,1]
     customer_df[!, :y] .= customer_coords[:,2]
-    customer_df[!, :demand] .= 0
+    customer_df[!, :demand] .= data.d[data.N_customers]
     customer_df[!, :ReadyTime] .= Int.(floor.(data.α[data.N_customers] ./ pr))
     customer_df[!, :DueDate] .= Int.(floor.(data.β[data.N_customers] ./ pr))
     customer_df[!, :ServiceTime] .= 0
