@@ -1244,9 +1244,10 @@ function create_pruned_edges(
     # 3. at customers and charging stations, include edges to and from nearest k customers based on modified costs
     N_customers_charging = union(data.N_customers, data.N_charging)
     for node in N_customers_charging
-        closest_nodes = sortperm(modified_costs[node, N_customers_charging])[1:k+1]
+        # sortperm gives positions in N_customers_charging, not node indices
+        closest_nodes = N_customers_charging[sortperm(modified_costs[node, N_customers_charging])[1:k+1]]
         union!(A, [(node, i) for i in closest_nodes])
-        closest_nodes = sortperm(modified_costs[N_customers_charging, node])[1:k+1]
+        closest_nodes = N_customers_charging[sortperm(modified_costs[N_customers_charging, node])[1:k+1]]
         union!(A, [(i, node) for i in closest_nodes])
     end
 
