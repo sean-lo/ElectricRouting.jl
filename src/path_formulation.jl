@@ -958,6 +958,71 @@ function add_SR3_constraints_to_path_model!(
     end
 end
 
+"""
+    expand_ngroute_neighborhoods!(rmp, ng_neighborhoods, lp_paths, data)
+
+Look for customers visited more than once by the paths `lp_paths` of an LP
+solution. If there are any, delete the columns with the cycles found from
+`rmp`, and add the nodes of each cycle to the ng-neighborhood of its
+customer. Return whether a cycle was found and the number of
+neighborhood entries added.
+"""
+function expand_ngroute_neighborhoods!(
+    rmp::RestrictedMaster,
+    ng_neighborhoods::BitMatrix,
+    lp_paths::Vector{Tuple{Float64, Path}},
+    data::EVRPData,
+)
+    cycles_lookup = detect_cycles_in_path_solution([p for (_, p) in lp_paths])
+    if isempty(cycles_lookup)
+        return (false, 0)
+    end
+    delete_paths_with_found_cycles_from_model!(rmp, cycles_lookup, data)
+    entries_changed = modify_ng_neighborhoods_with_found_cycles!(ng_neighborhoods, cycles_lookup)
+    return (true, entries_changed)
+end
+
+"""
+    separate_SR3_cuts(lp_paths, data, options, printlist)
+
+Find the SR3 inequalities violated by the LP solution with paths `lp_paths`,
+keep representative ones, and return at most `options.max_SR3_cuts` of them,
+sampled by violation if `options.randomize_cuts` and the most violated
+otherwise. Each item is `(violation, S)` for a customer triple `S`.
+"""
+function separate_SR3_cuts(
+    lp_paths::Vector{Tuple{Float64, Path}},
+    data::EVRPData,
+    options::CGOptions,
+    printlist::Vector{String},
+)
+    (; max_SR3_cuts, randomize_cuts, verbose) = options
+    generated_SR3_list = enumerate_violated_path_SR3_inequalities(lp_paths, data)
+    add_message!(printlist, "Found SR3 cuts:\t\t\t$(length(generated_SR3_list))\n", verbose)
+    if length(generated_SR3_list) != 0
+        generated_SR3_list = select_representative_violated_path_SR3_inequalities(
+            generated_SR3_list, data,
+        )
+        add_message!(printlist, "Selected SR3 cuts:\t\t$(length(generated_SR3_list))\n", verbose)
+    end
+
+    # sample cuts if too many
+    if length(generated_SR3_list) ≤ max_SR3_cuts
+        implemented_SR3_list = generated_SR3_list
+    elseif randomize_cuts
+        implemented_SR3_list = sample(
+            generated_SR3_list,
+            Weights([val for (val, _) in generated_SR3_list]),
+            max_SR3_cuts,
+            replace = false,
+        )
+    else
+        implemented_SR3_list = generated_SR3_list[1:max_SR3_cuts]
+    end
+    add_message!(printlist, "Sampled SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
+    return implemented_SR3_list
+end
+
 function parse_pricing_method(method::String)
     method == "subpath" && return SubpathStitching()
     method == "monodirectional" && return Monodirectional()
@@ -1215,11 +1280,10 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
 
         if CG_params["converged"] && !continue_flag && !converged && use_adaptive_ngroute
             # see if any path in solution was non-elementary
-            cycles_lookup = detect_cycles_in_path_solution([p for (val, p) in CGLP_results["paths"]])
-            entries_changed = 0
-            if length(cycles_lookup) > 0 
-                delete_paths_with_found_cycles_from_model!(rmp, cycles_lookup, data)
-                entries_changed = modify_ng_neighborhoods_with_found_cycles!(ng_neighborhoods, cycles_lookup)
+            (found_cycles, entries_changed) = expand_ngroute_neighborhoods!(
+                rmp, ng_neighborhoods, CGLP_results["paths"], data,
+            )
+            if found_cycles
                 continue_flag = true
                 iteration_params["method"] = "use_adaptive_ngroute"
                 iteration_params["ngroute_neighborhoods_expanded"] = entries_changed
@@ -1231,30 +1295,10 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         if CG_params["converged"] && !continue_flag && !converged && use_SR3_cuts
             # if no path in solution was non-elementary, 
             # generate violated SR3 inequalities
-            generated_SR3_list = enumerate_violated_path_SR3_inequalities(CGLP_results["paths"], data)
-            add_message!(printlist, "Found SR3 cuts:\t\t\t$(length(generated_SR3_list))\n", verbose)
-            if length(generated_SR3_list) != 0
-                generated_SR3_list = select_representative_violated_path_SR3_inequalities(
-                    generated_SR3_list, data,
-                )
-                add_message!(printlist, "Selected SR3 cuts:\t\t$(length(generated_SR3_list))\n", verbose)
-            end
+            implemented_SR3_list = separate_SR3_cuts(
+                CGLP_results["paths"], data, options, printlist,
+            )
 
-            # sample cuts if too many
-            if length(generated_SR3_list) ≤ max_SR3_cuts
-                implemented_SR3_list = generated_SR3_list
-            elseif randomize_cuts
-                implemented_SR3_list = sample(
-                    generated_SR3_list, 
-                    Weights([val for (val, _) in generated_SR3_list]),
-                    max_SR3_cuts, 
-                    replace = false,
-                )
-            else
-                implemented_SR3_list = generated_SR3_list[1:max_SR3_cuts]
-            end
-            add_message!(printlist, "Sampled SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
-            
             if length(implemented_SR3_list) != 0
                 append!(SR3_list, implemented_SR3_list)
                 # Add violated inequalities to master problem
