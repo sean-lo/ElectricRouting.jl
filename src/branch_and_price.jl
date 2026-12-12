@@ -284,3 +284,319 @@ function check_node_state(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
     end
     return true
 end
+
+"""
+    BPOptions(; kwargs...)
+
+Options of `branch_and_price`:
+- `max_SR3_rounds_root`, `max_SR3_rounds_node`: rounds of SR3 cuts at the
+  root and at the other nodes (each round adds at most `max_SR3_cuts`);
+- `SR3_tailing_off_tol`: stop adding cuts at a node when a round raises its
+  LP value by less than this fraction;
+- `ip_heuristic_every`: solve the master as an IP, over its elementary
+  columns, at the root and every this many nodes;
+- `time_limit` (s) and `verbose`.
+"""
+Base.@kwdef struct BPOptions
+    max_SR3_rounds_root::Int = 10
+    max_SR3_rounds_node::Int = 2
+    SR3_tailing_off_tol::Float64 = 1e-4
+    ip_heuristic_every::Int = 10
+    time_limit::Float64 = Inf
+    verbose::Bool = true
+end
+
+"""
+    BPResult
+
+Outcome of `branch_and_price`:
+- `status`: `:optimal`, `:infeasible`, `:time_limit` or `:errored`;
+- `paths`: the best solution found, as `(value, path)` (empty if none);
+- `upper_bound` (its cost, `Inf` if none), `lower_bound` and the relative
+  `gap` between them;
+- `n_nodes` (nodes solved), `n_open` (nodes left), `time_taken`;
+- `ng_neighborhoods` at the end;
+- `node_log`: one entry per node solved.
+"""
+struct BPResult
+    status::Symbol
+    paths::Vector{Tuple{Float64, Path}}
+    upper_bound::Float64
+    lower_bound::Float64
+    gap::Float64
+    n_nodes::Int
+    n_open::Int
+    time_taken::Float64
+    ng_neighborhoods::BitMatrix
+    node_log::Vector{NamedTuple}
+end
+
+"Whether a node with LP value `lb` cannot improve on `ub`: route costs are integers."
+can_prune(lb::Float64, ub::Float64) = ceil(lb - 1e-6) ≥ ub - 1e-6
+
+"""
+    solution_from_values(z_values, rmp, data, settings)
+
+The solution of the master with column values `z_values`, as
+`(cost, paths)`, if it is integral and is a valid solution of the problem:
+no artificial column, every route elementary and feasible (see
+`check_solution_feasibility`). Otherwise `nothing`. Arc-set rows are not
+checked: a solution need not satisfy the branching decisions of the node
+where it is found.
+"""
+function solution_from_values(
+    z_values::Vector{Float64},
+    rmp::RestrictedMaster,
+    data::EVRPData,
+    settings::ProblemSettings,
+)
+    all(abs(v - round(v)) ≤ 1e-6 for v in z_values) || return nothing
+    ids = [id for id in eachindex(z_values) if round(z_values[id]) > 0]
+    paths = [(round(z_values[id]), rmp.pool.columns[id].path) for id in ids]
+    any(p.artificial || any(>(1), p.served) for (_, p) in paths) && return nothing
+    (valid, _, _) = check_solution_feasibility(
+        paths, data;
+        use_load = settings.use_load,
+        use_time_windows = settings.use_time_windows,
+        charging_function = settings.charging_function,
+    )
+    valid || return nothing
+    cost = sum(round(z_values[id]) * rmp.pool.columns[id].cost for id in ids)
+    return (Float64(cost), paths)
+end
+
+"""
+    solve_integer_model_without!(rmp, ids; time_limit = Inf)
+
+Solve the master as an IP with the columns `ids` excluded (upper bound 0),
+within `time_limit` seconds, then restore their bounds. Return the column
+values, or `nothing` if the IP failed.
+"""
+function solve_integer_model_without!(
+    rmp::RestrictedMaster,
+    ids;
+    time_limit::Float64 = Inf,
+)
+    changed = [id for id in ids if !has_upper_bound(rmp.z[id])]
+    for id in changed
+        set_upper_bound(rmp.z[id], 0.0)
+    end
+    if isfinite(time_limit)
+        @suppress set_time_limit_sec(rmp.model, max(time_limit, 1.0))
+    end
+    ip = path_formulation_solve_integer_model!(rmp, String[]; verbose = false)
+    @suppress set_time_limit_sec(rmp.model, nothing)
+    for id in changed
+        delete_upper_bound(rmp.z[id])
+    end
+    return ip["errored"] ? nothing : ip["z"]
+end
+
+"""
+    branch_and_price(data, graph; kwargs...)
+
+Solve the EVRP exactly by branch-and-price on the path formulation. Each
+node solves its LP relaxation by column generation (`solve_node!`):
+ng-routes are tightened until the LP solution is elementary, then a capped
+number of SR3 cut rounds is added. The ng-neighborhoods are shared by all
+nodes and only grow; a node inherits its parent's SR3 cuts. Nodes are
+explored best-first (lowest bound, then deepest). A fractional node is
+branched on with `branching_candidate`.
+
+Keyword arguments: those of
+`path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts` for
+the problem and the pricing (adaptive ng-routes are always used), and the
+fields of `BPOptions`. Returns a `BPResult`.
+"""
+function branch_and_price(
+    data::EVRPData,
+    graph::EVRPGraph,
+    ;
+    Env = nothing,
+    method::String = "subpath",
+    use_time_windows::Bool = false,
+    use_load::Bool = false,
+    use_nonlinear_charging::Bool = false,
+    charging_function::PiecewiseLinearIncreasingConcaveFunction = montoya_charging_function(data.B),
+    use_pruned_graph::Bool = true,
+    prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
+    pricing_exploration_method::String = "bestfirst",
+    ngroute_neighborhood_size::Union{Int, Nothing} = nothing,
+    ngroute_neighborhood_charging_size::Int = 1,
+    ng_neighborhoods::Union{BitMatrix, Nothing} = nothing,
+    use_SR3_cuts::Bool = true,
+    max_SR3_cuts::Int = 5,
+    randomize_cuts::Bool = false,
+    max_SR3_rounds_root::Int = 10,
+    max_SR3_rounds_node::Int = 2,
+    SR3_tailing_off_tol::Float64 = 1e-4,
+    ip_heuristic_every::Int = 10,
+    time_limit::Float64 = Inf,
+    verbose::Bool = true,
+)
+    start_time = time()
+    settings = ProblemSettings(
+        use_load = use_load,
+        use_time_windows = use_time_windows,
+        charging_function = (use_nonlinear_charging ? charging_function : LinearCharging()),
+    )
+    options = CGOptions(
+        pricing_method = parse_pricing_method(method),
+        pricing_exploration_method = parse_exploration_method(pricing_exploration_method),
+        use_pruned_graph = use_pruned_graph,
+        prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
+        ngroute_neighborhood_size = ngroute_neighborhood_size,
+        ngroute_neighborhood_charging_size = ngroute_neighborhood_charging_size,
+        use_adaptive_ngroute = true,
+        use_SR3_cuts = use_SR3_cuts,
+        max_SR3_cuts = max_SR3_cuts,
+        randomize_cuts = randomize_cuts,
+        verbose = false,
+    )
+    bp_options = BPOptions(
+        max_SR3_rounds_root = max_SR3_rounds_root,
+        max_SR3_rounds_node = max_SR3_rounds_node,
+        SR3_tailing_off_tol = SR3_tailing_off_tol,
+        ip_heuristic_every = ip_heuristic_every,
+        time_limit = time_limit,
+        verbose = verbose,
+    )
+    ng_neighborhoods = isnothing(ng_neighborhoods) ? compute_ngroute_neighborhoods(data, options) : copy(ng_neighborhoods)
+
+    initial_paths = generate_artificial_paths(data)
+    add_empty_paths!(initial_paths, data)
+    pool = ColumnPool()
+    for (state_pair, paths) in pairs(initial_paths), p in paths
+        add_column!(pool, data, p, state_pair)
+    end
+    rmp = path_formulation_build_model(data, pool; Env = Env)
+
+    upper_bound = Inf
+    incumbent = Tuple{Float64, Path}[]
+    open_nodes = [BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), -Inf)]
+    n_nodes = 0
+    n_created = 1
+    status = :optimal
+    node_log = NamedTuple[]
+    remaining_time() = bp_options.time_limit - (time() - start_time)
+
+    # Make the solution with column values `z_values` the incumbent if it is valid and better
+    function update_incumbent!(z_values)
+        solution = solution_from_values(z_values, rmp, data, settings)
+        isnothing(solution) && return false
+        (cost, paths) = solution
+        cost < upper_bound - 1e-6 || return false
+        upper_bound = cost
+        incumbent = paths
+        return true
+    end
+
+    if bp_options.verbose
+        @printf("%6s %5s %10s %14s %14s %14s %6s %6s %4s %4s %8s  %s\n",
+            "Node", "Depth", "Status", "LP", "Upper bound", "Lower bound", "Open", "CG it", "ng", "SR3", "Time (s)", "Branch")
+    end
+
+    while !isempty(open_nodes)
+        if remaining_time() ≤ 0
+            status = :time_limit
+            break
+        end
+        i = argmin([(n.lower_bound, -n.depth, n.id) for n in open_nodes])
+        node = open_nodes[i]
+        deleteat!(open_nodes, i)
+        can_prune(node.lower_bound, upper_bound) && continue
+
+        g = activate_node!(rmp, node, graph, data)
+        result = solve_node!(
+            rmp, data, g, settings, options, ng_neighborhoods,
+            ;
+            max_SR3_rounds = node.depth == 0 ? bp_options.max_SR3_rounds_root : bp_options.max_SR3_rounds_node,
+            SR3_tailing_off_tol = bp_options.SR3_tailing_off_tol,
+            cutoff = isfinite(upper_bound) ? upper_bound - 1.0 + 1e-5 : Inf,
+            time_limit = remaining_time(),
+        )
+        n_nodes += 1
+
+        children = BPNode[]
+        branched_on = ""
+        if result.status == :errored
+            push!(open_nodes, node)
+            status = :errored
+        elseif result.status == :timed_out
+            push!(open_nodes, node)
+            status = :time_limit
+        elseif result.status == :optimal && !can_prune(result.objective, upper_bound)
+            result.elementary || error("Node $(node.id): the LP solution is not elementary after ng-route tightening.")
+            candidate = branching_candidate(result.paths, data)
+            if isnothing(candidate)
+                # Integral routes used, station visits and arc flows. If the
+                # values are fractional, routes with the same arcs share them:
+                # an IP over these routes has the same value.
+                z_values = result.z
+                if !all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
+                    unused = [id for id in active_column_ids(pool) if result.z[id] ≤ 1e-6]
+                    z_values = solve_integer_model_without!(rmp, unused; time_limit = remaining_time())
+                end
+                if isnothing(z_values) || isnothing(solution_from_values(z_values, rmp, data, settings))
+                    error("Node $(node.id): integral routes used, station visits and arc flows, but no integral solution of the same value was found.")
+                end
+                update_incumbent!(z_values)
+                (cost, _) = solution_from_values(z_values, rmp, data, settings)
+                abs(cost - result.objective) ≤ 1e-6 * max(1.0, abs(cost)) || error(
+                    "Node $(node.id): integral solution of cost $cost differs from the LP value $(result.objective)."
+                )
+                branched_on = "integral"
+            else
+                if node.depth == 0 || n_nodes % bp_options.ip_heuristic_every == 0
+                    cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
+                    z_values = solve_integer_model_without!(rmp, cyclic; time_limit = remaining_time())
+                    isnothing(z_values) || update_incumbent!(z_values)
+                end
+                if !can_prune(result.objective, upper_bound)
+                    cuts = Set(keys(rmp.SR3_constraints))
+                    for decision in candidate
+                        n_created += 1
+                        push!(children, BPNode(
+                            n_created, node.id, node.depth + 1,
+                            vcat(node.decisions, decision), cuts, result.objective,
+                        ))
+                    end
+                    append!(open_nodes, children)
+                    branched_on = string(candidate[1])
+                end
+            end
+        end
+
+        lower_bound = minimum(
+            (n.lower_bound for n in open_nodes);
+            init = upper_bound,
+        )
+        push!(node_log, (
+            id = node.id, parent_id = node.parent_id, depth = node.depth,
+            status = result.status, objective = result.objective,
+            n_CG_iterations = result.n_CG_iterations,
+            n_ngroute_expansions = result.n_ngroute_expansions,
+            n_SR3_rounds = result.n_SR3_rounds, time_taken = result.time_taken,
+            upper_bound = upper_bound, lower_bound = lower_bound,
+            n_open = length(open_nodes), branched_on = branched_on,
+        ))
+        if bp_options.verbose
+            @printf("%6d %5d %10s %14.2f %14.2f %14.2f %6d %6d %4d %4d %8.2f  %s\n",
+                node.id, node.depth, result.status, result.objective, upper_bound, lower_bound,
+                length(open_nodes), result.n_CG_iterations, result.n_ngroute_expansions,
+                result.n_SR3_rounds, time() - start_time, branched_on)
+        end
+        status == :optimal || break
+    end
+
+    if status == :optimal && !isfinite(upper_bound)
+        status = :infeasible
+    end
+    lower_bound = minimum((n.lower_bound for n in open_nodes); init = upper_bound)
+    gap = isfinite(upper_bound) ? (upper_bound - lower_bound) / upper_bound : Inf
+    return BPResult(
+        status, incumbent, upper_bound, lower_bound, gap,
+        n_nodes, length(open_nodes), time() - start_time,
+        ng_neighborhoods, node_log,
+    )
+end

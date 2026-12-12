@@ -1,0 +1,72 @@
+# Unit test for the tree search of branch-and-price
+# (`branch_and_price` in src/branch_and_price.jl). On 016_08_small_02 the
+# root LP keeps a gap even with SR3 cuts (189471.5 with the default cut
+# rounds, 188200 without cuts), so the instance needs branching. Every
+# pricing method, with linear and nonlinear charging, must prove the same
+# optimum with a valid elementary solution, and a time limit must stop the
+# search with consistent bounds.
+# Run from the repo root: julia --project=. test/test_branch_and_price.jl
+
+using Test
+using Gurobi
+using ElectricRouting
+using ElectricRouting: compute_path_cost
+
+const ROOT = normpath(joinpath(@__DIR__, ".."))
+const GRB_ENV = Gurobi.Env()
+const OPTIMUM = 190453.0
+
+data = read_evrptw_instance(
+    "016_08_small_02", 10, 1;
+    multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
+)
+graph = generate_graph_from_data(data)
+
+function run_branch_and_price(; method, nonlinear = false, kwargs...)
+    charging = nonlinear ? (charging_function = montoya_charging_function(data.B),) : (;)
+    return branch_and_price(
+        data, graph;
+        Env = GRB_ENV, method = method,
+        use_time_windows = true, use_load = true,
+        use_nonlinear_charging = nonlinear,
+        ngroute_neighborhood_size = 5,
+        verbose = false,
+        charging...,
+        kwargs...,
+    )
+end
+
+@testset "Optimum, $method, $(nonlinear ? "nonlinear" : "linear"), $(use_SR3_cuts ? "SR3" : "no SR3")" for
+    method in ["subpath", "monodirectional", "bidirectional"],
+    nonlinear in [false, true],
+    use_SR3_cuts in [true, false]
+
+    r = run_branch_and_price(; method, nonlinear, use_SR3_cuts)
+    @test r.status == :optimal
+    @test r.upper_bound ≈ OPTIMUM
+    @test r.lower_bound ≈ OPTIMUM
+    @test r.gap ≈ 0.0 atol = 1e-12
+    @test r.n_nodes > 1
+    @test r.n_open == 0
+    # The root needs branching: its LP is below the optimum.
+    @test r.node_log[1].objective < OPTIMUM - 1.0
+    # The incumbent is a valid solution of that cost, with elementary routes.
+    (valid, _, _) = check_solution_feasibility(r.paths, data; use_load = true, use_time_windows = true)
+    @test valid
+    @test all(all(<=(1), p.served) for (_, p) in r.paths)
+    @test sum(val * compute_path_cost(data, p) for (val, p) in r.paths) ≈ r.upper_bound
+    # Node lower bounds never decrease from parent to child.
+    objective = Dict(e.id => e.objective for e in r.node_log)
+    @test all(
+        e.objective ≥ objective[e.parent_id] - 1e-6
+        for e in r.node_log
+        if e.status == :optimal && haskey(objective, e.parent_id)
+    )
+end
+
+@testset "Time limit" begin
+    r = run_branch_and_price(; method = "subpath", use_SR3_cuts = false, time_limit = 0.01)
+    @test r.status == :time_limit
+    @test r.n_open ≥ 1
+    @test r.lower_bound ≤ r.upper_bound
+end

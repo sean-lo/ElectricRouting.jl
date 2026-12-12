@@ -48,6 +48,9 @@ export read_evrptw_instance, stretch_time_windows!, remove_time_windows!,
 export path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts,
     get_path_solution_metrics, write_path_solution_metrics!
 
+# Branch-and-price
+export branch_and_price, BPResult
+
 # Feasibility checks
 export check_path_feasibility, check_paths_feasibility, check_solution_feasibility
 
