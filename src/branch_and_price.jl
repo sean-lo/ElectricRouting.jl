@@ -182,3 +182,105 @@ function branching_candidate(
     end
     return nothing
 end
+
+"""
+    BPNode(id, parent_id, depth, decisions, SR3_cuts, lower_bound)
+
+A node of the branch-and-price tree:
+- its id and its parent's id (0 for the root), and its depth;
+- `decisions`: the branching decisions from the root to the node;
+- `SR3_cuts`: the SR3 cuts it starts with, those of its parent at the end of
+  the parent's solve;
+- `lower_bound`: a lower bound on its LP value, its parent's LP value until
+  it is solved.
+"""
+struct BPNode
+    id::Int
+    parent_id::Int
+    depth::Int
+    decisions::Vector{BranchingDecision}
+    SR3_cuts::Set{NTuple{3, Int}}
+    lower_bound::Float64
+end
+
+"""
+    node_constraints(node, data)
+
+The arc-set rows and the removed arcs that impose all of `node`'s branching
+decisions.
+"""
+function node_constraints(node::BPNode, data::EVRPData)
+    rows = Set{ArcSetRow}()
+    removed_arcs = Set{Tuple{Int, Int}}()
+    for decision in node.decisions
+        (decision_rows, decision_removed_arcs) = branching_constraints(decision, data)
+        union!(rows, decision_rows)
+        union!(removed_arcs, decision_removed_arcs)
+    end
+    return (rows, removed_arcs)
+end
+
+"""
+    activate_node!(rmp, node, root_graph, data)
+
+Make the master `rmp` the master of `node`, whatever node it was before:
+- add and remove arc-set rows so that it has exactly `node`'s rows;
+- add and remove SR3 rows so that it has exactly `node.SR3_cuts`;
+- set an upper bound of 0 on the columns that use an arc removed at `node`,
+  and remove it from the others. Artificial columns keep no bound.
+Return the graph of `node`.
+"""
+function activate_node!(
+    rmp::RestrictedMaster,
+    node::BPNode,
+    root_graph::EVRPGraph,
+    data::EVRPData,
+)
+    (rows, removed_arcs) = node_constraints(node, data)
+
+    for row in setdiff(keys(rmp.arc_set_rows), rows)
+        remove_arc_set_row!(rmp, row)
+    end
+    for row in setdiff(rows, keys(rmp.arc_set_rows))
+        add_arc_set_row!(rmp, row)
+    end
+
+    for S in setdiff(keys(rmp.SR3_constraints), node.SR3_cuts)
+        remove_SR3_constraint!(rmp, S)
+    end
+    new_cuts = setdiff(node.SR3_cuts, keys(rmp.SR3_constraints))
+    add_SR3_constraints_to_path_model!(rmp, [(0.0, S) for S in sort(collect(new_cuts))])
+
+    for id in active_column_ids(rmp.pool)
+        p = rmp.pool.columns[id].path
+        z = rmp.z[id]
+        if !p.artificial && uses_arcs(p, removed_arcs)
+            set_upper_bound(z, 0.0)
+        elseif has_upper_bound(z)
+            delete_upper_bound(z)
+        end
+    end
+
+    return node_graph(root_graph, data, removed_arcs)
+end
+
+"""
+    check_node_state(rmp, node, data)
+
+Whether the master `rmp` is the master of `node`, as `activate_node!` makes
+it: the same arc-set rows and SR3 rows, and an upper bound of 0 on exactly
+the non-artificial columns that use a removed arc.
+"""
+function check_node_state(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
+    (rows, removed_arcs) = node_constraints(node, data)
+    Set(keys(rmp.arc_set_rows)) == rows || return false
+    Set(keys(rmp.SR3_constraints)) == node.SR3_cuts || return false
+    for id in active_column_ids(rmp.pool)
+        p = rmp.pool.columns[id].path
+        z = rmp.z[id]
+        fixed = has_upper_bound(z) && upper_bound(z) == 0.0
+        fixed == (!p.artificial && uses_arcs(p, removed_arcs)) || return false
+        has_upper_bound(z) && !fixed && return false
+    end
+    return true
+end

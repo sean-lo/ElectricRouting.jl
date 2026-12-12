@@ -1,8 +1,9 @@
 # Unit test for the branching decisions of branch-and-price
 # (src/branch_and_price.jl): arc flows of an LP solution, the choice of
 # branching level and candidate, how each decision is imposed (rows or
-# removed arcs), and node graphs, including that every pricing method
-# generates no path using a removed arc.
+# removed arcs), node graphs, including that every pricing method
+# generates no path using a removed arc, and moving the master between
+# nodes.
 # Run from the repo root: julia --project=. test/test_branching.jl
 
 using Test
@@ -12,7 +13,9 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     path_formulation_build_model, path_formulation_column_generation!,
     path_formulation_column_generation_solve_linear_relaxation!, compute_arc_modified_costs,
     ArcSetRow, BranchingDecision, branching_constraints, branching_candidate, node_graph,
-    route_arcs, station_arcs, arc_flows, uses_arcs
+    route_arcs, station_arcs, arc_flows, uses_arcs,
+    BPNode, activate_node!, check_node_state, solve_node!, active_column_ids
+using JuMP: has_upper_bound
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
@@ -188,4 +191,82 @@ end
     generated = [p for paths in values(result.paths) for (_, p) in paths]
     @test !isempty(generated)
     @test !any(uses_arcs(p, removed) for p in generated)
+end
+
+@testset "Node activation" begin
+    settings = ProblemSettings(use_load = true, use_time_windows = true)
+    options = CGOptions(pricing_method = SubpathStitching(), ngroute_neighborhood_size = 5, verbose = false)
+    ng_neighborhoods = compute_ngroute_neighborhoods(data, options)
+    initial_paths = generate_artificial_paths(data)
+    add_empty_paths!(initial_paths, data)
+    pool = ColumnPool()
+    for (state_pair, paths) in pairs(initial_paths), p in paths
+        add_column!(pool, data, p, state_pair)
+    end
+    rmp = path_formulation_build_model(data, pool; Env = GRB_ENV)
+    n_fixed() = count(has_upper_bound(rmp.z[id]) for id in active_column_ids(pool))
+
+    # Root, then its children, solved with at most 2 rounds of cuts each
+    root = BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), -Inf)
+    @test activate_node!(rmp, root, graph, data) === graph
+    root_result = solve_node!(rmp, data, graph, settings, options, ng_neighborhoods; max_SR3_rounds = 2)
+    @test root_result.status == :optimal && root_result.elementary
+    root_cuts = Set(keys(rmp.SR3_constraints))
+    @test !isempty(root_cuts)
+    (le, ge) = branching_candidate(root_result.paths, data)
+    left = BPNode(2, 1, 1, [le], root_cuts, root_result.objective)
+    right = BPNode(3, 1, 1, [ge], root_cuts, root_result.objective)
+
+    # The left child (fewer routes) is infeasible on this instance
+    g = activate_node!(rmp, left, graph, data)
+    @test check_node_state(rmp, left, data)
+    @test solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 2).status == :infeasible
+
+    g = activate_node!(rmp, right, graph, data)
+    @test check_node_state(rmp, right, data)
+    right_result = solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 2)
+    @test right_result.status == :optimal
+    @test right_result.objective ≥ root_result.objective - 1e-6
+    right_cuts = Set(keys(rmp.SR3_constraints))
+
+    # A node below the right child with decisions of every kind, which its LP
+    # solution satisfies, so that it stays feasible: removed arcs (visits ≤ 0
+    # to an unvisited station, x_ij ≥ 1 on a used customer–customer arc) and
+    # rows (its parent's, and x_ij ≥ 1 on a used arc out of a station)
+    flows = arc_flows(right_result.paths)
+    unvisited = first(t for t in data.N_charging if !any(a[2] == t && f > 1e-6 for (a, f) in flows))
+    customer_arc = first(a for (a, f) in flows if f > 1 - 1e-6 && a[1] in data.N_customers && a[2] in data.N_customers)
+    station_arc = first(a for (a, f) in flows if f > 1 - 1e-6 && a[1] in data.N_charging)
+    deep = BPNode(4, 3, 2, [
+        ge,
+        BranchingDecision(:station_visits, station_arcs(unvisited, data), :le, 0),
+        BranchingDecision(:arc_flow, [customer_arc], :ge, 1),
+        BranchingDecision(:arc_flow, [station_arc], :ge, 1),
+    ], right_cuts, right_result.objective)
+
+    for node in [left, deep, root, deep, right, root]
+        g = activate_node!(rmp, node, graph, data)
+        @test check_node_state(rmp, node, data)
+        (rows, removed_arcs) = ElectricRouting.node_constraints(node, data)
+        @test length(rmp.arc_set_rows) == length(rows)
+        @test g.A == setdiff(graph.A, removed_arcs)
+        if node === root
+            @test n_fixed() == 0 && isempty(rmp.SR3_constraints)
+        end
+        if node === deep
+            @test length(rows) == 2
+            @test n_fixed() > 0
+            @test !check_node_state(rmp, right, data)
+        end
+    end
+
+    # Solving at the deep node generates no column using its removed arcs, and
+    # its LP value is at least its parent's
+    g = activate_node!(rmp, deep, graph, data)
+    n_columns = length(pool.columns)
+    deep_result = solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 0)
+    @test deep_result.status == :optimal
+    (_, removed_arcs) = ElectricRouting.node_constraints(deep, data)
+    @test !any(uses_arcs(pool.columns[id].path, removed_arcs) for id in n_columns+1:length(pool.columns))
+    @test deep_result.objective ≥ right_result.objective - 1e-6
 end
