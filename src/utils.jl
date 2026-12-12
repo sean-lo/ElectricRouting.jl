@@ -1256,11 +1256,13 @@ end
 
 function prune_graph(
     data::EVRPData,
+    graph::EVRPGraph,
     modified_costs::Matrix{Float64},
     ;
     k::Int = 5,
 )
-    A = create_pruned_edges(data, k, modified_costs)
+    # Keep only arcs of the full graph, which excludes infeasible arcs
+    A = intersect(create_pruned_edges(data, k, modified_costs), graph.A)
 
     G = SimpleDiGraph{Int}(data.n_nodes)
     for (i, j) in A

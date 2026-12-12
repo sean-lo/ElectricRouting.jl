@@ -447,7 +447,7 @@ function path_formulation_column_generation_find_nondominated_paths(
     ]
 
     for k in prune_graph_outdegree_sequence
-        pruned_graph = prune_graph(data, modified_costs; k = k)
+        pruned_graph = prune_graph(data, graph, modified_costs; k = k)
 
         result = solve_pricing_problem(
             options.pricing_method,
