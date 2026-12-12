@@ -101,6 +101,55 @@ path_state_pair(p::Path) = (
     (p.subpaths[end].current_node, p.subpaths[end].current_time, p.subpaths[end].current_charge)
 )
 
+"""
+    RestrictedMaster
+
+The restricted master problem: the JuMP `model`, with rows `κ` (vehicles
+starting at each depot), `μ` (vehicles ending at each depot) and `ν`
+(customers covered); the variable `z[id]` of each column of `pool`; and the
+SR3 rows by customer triple.
+"""
+struct RestrictedMaster
+    model::Model
+    z::Vector{VariableRef}
+    pool::ColumnPool
+    SR3_constraints::Dict{NTuple{3, Int}, ConstraintRef}
+end
+
+"""
+    Duals
+
+Optimal duals of the restricted master: `κ` and `μ` by depot, `ν` by
+customer and `λ` by SR3 customer triple.
+"""
+struct Duals
+    κ::Dict{Int, Float64}
+    μ::Dict{Int, Float64}
+    ν::Vector{Float64}
+    λ::Dict{NTuple{3, Int}, Float64}
+end
+
+function Duals(rmp::RestrictedMaster, data::EVRPData)
+    return Duals(
+        Dict(zip(data.N_depots, dual.(rmp.model[:κ]).data)),
+        Dict(zip(data.N_depots, dual.(rmp.model[:μ]).data)),
+        dual.(rmp.model[:ν]).data,
+        Dict{NTuple{3, Int}, Float64}(
+            S => dual(con)
+            for (S, con) in pairs(rmp.SR3_constraints)
+        ),
+    )
+end
+
+"""
+    compute_arc_modified_costs(data, duals::Duals)
+
+Arc costs minus the duals of the rows that each arc enters or leaves.
+"""
+compute_arc_modified_costs(data::EVRPData, duals::Duals) = compute_arc_modified_costs(
+    data, duals.κ, duals.μ, duals.ν,
+)
+
 function generate_artificial_paths(
     data::EVRPData,
 )
@@ -292,7 +341,7 @@ function path_formulation_build_model(
     )
     @objective(model, Min, path_costs_expr)
 
-    return model, z
+    return RestrictedMaster(model, z, pool, Dict{NTuple{3, Int}, ConstraintRef}())
 end
 
 function check_path_in_SR3_constraint(
@@ -303,19 +352,14 @@ function check_path_in_SR3_constraint(
 end
 
 function add_paths_to_path_model!(
-    model::Model,
-    z::Vector{VariableRef},
-    pool::ColumnPool,
+    rmp::RestrictedMaster,
     generated_paths::Dict{
         StatePair,
         Vector{Tuple{Float64, Path}},
     },
-    SR3_constraints::Dict{
-        NTuple{3, Int}, 
-        ConstraintRef, 
-    },
     data::EVRPData,
 )
+    (; model, z, pool) = rmp
     mp_constraint_start_time = time()
     for state_pair in keys(generated_paths)
         for (c, p_new) in generated_paths[state_pair]
@@ -342,7 +386,7 @@ function add_paths_to_path_model!(
             # 5: modify objective
             set_objective_coefficient(model, z[id], pool.columns[id].cost)
             # 6: add variable to violated SR3 constraints (if applicable)
-            for (SR3_key, SR3_con) in pairs(SR3_constraints)
+            for (SR3_key, SR3_con) in pairs(rmp.SR3_constraints)
                 val = check_path_in_SR3_constraint(p_new, SR3_key)
                 if val > 0
                     set_normalized_coefficient(SR3_con, z[id], val)
@@ -356,19 +400,14 @@ function add_paths_to_path_model!(
 end
 
 function path_formulation_column_generation_solve_linear_relaxation!(
-    model::Model,
+    rmp::RestrictedMaster,
     CG_params::Dict{String, Any},
     printlist::Vector{String},
-    z::Vector{VariableRef},
-    pool::ColumnPool,
-    SR3_constraints::Dict{
-        NTuple{3, Int},
-        ConstraintRef,
-    },
     data::EVRPData,
     ;
     verbose::Bool = true,
 )
+    (; model, z, pool) = rmp
     mp_solution_start_time = time()
     @suppress optimize!(model)
     mp_solution_end_time = time()
@@ -389,14 +428,13 @@ function path_formulation_column_generation_solve_linear_relaxation!(
         "errored" => false,
         "objective" => objective_value(model),
         "z" => column_values(z, pool),
-        "κ" => Dict(zip(data.N_depots, dual.(model[:κ]).data)),
-        "μ" => Dict(zip(data.N_depots, dual.(model[:μ]).data)),
-        "ν" => dual.(model[:ν]).data,
-        "λ" => Dict{NTuple{3, Int}, Float64}(
-            S => dual(SR3_constraints[S])
-            for S in keys(SR3_constraints)
-        ),
+        "duals" => Duals(rmp, data),
     )
+    duals = CGLP_results["duals"]
+    CGLP_results["κ"] = duals.κ
+    CGLP_results["μ"] = duals.μ
+    CGLP_results["ν"] = duals.ν
+    CGLP_results["λ"] = duals.λ
     CGLP_results["artificial"] = uses_artificial_columns(CGLP_results["z"], pool)
     push!(CG_params["objective"], CGLP_results["objective"])
     push!(CG_params["κ"], CGLP_results["κ"])
@@ -427,12 +465,8 @@ function path_formulation_column_generation_find_nondominated_paths(
 
     start_time = time()
 
-    modified_costs = compute_arc_modified_costs(
-        data,
-        CGLP_results["κ"], 
-        CGLP_results["μ"], 
-        CGLP_results["ν"],
-    )
+    duals = CGLP_results["duals"]
+    modified_costs = compute_arc_modified_costs(data, duals)
 
     subpath_labels_total_time = 0.0
     path_labels_total_time = 0.0
@@ -454,7 +488,7 @@ function path_formulation_column_generation_find_nondominated_paths(
             options.pricing_method,
             data, pruned_graph, settings,
             modified_costs,
-            CGLP_results["λ"], 
+            duals.λ, 
             ;
             pricing_exploration_method = options.pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
@@ -497,7 +531,7 @@ function path_formulation_column_generation_find_nondominated_paths(
             options.pricing_method,
             data, graph, settings,
             modified_costs,
-            CGLP_results["λ"], 
+            duals.λ, 
             ;
             pricing_exploration_method = options.pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
@@ -538,17 +572,11 @@ function path_formulation_column_generation_find_nondominated_paths(
 end
 
 function path_formulation_column_generation!(
-    model::Model,
-    z::Vector{VariableRef},
-    SR3_constraints::Dict{
-        NTuple{3, Int},
-        ConstraintRef,
-    },
+    rmp::RestrictedMaster,
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
     options::CGOptions,
-    pool::ColumnPool,
     printlist::Vector{String},
     ;
     ng_neighborhoods::BitMatrix,
@@ -562,7 +590,7 @@ function path_formulation_column_generation!(
     timed_out = false
 
     CG_params = Dict{String, Any}()
-    CG_params["number_of_paths"] = [n_active_columns(pool)]
+    CG_params["number_of_paths"] = [n_active_columns(rmp.pool)]
     CG_params["objective"] = Float64[]
     CG_params["κ"] = Dict{Int, Float64}[]
     CG_params["μ"] = Dict{Int, Float64}[]
@@ -584,12 +612,9 @@ function path_formulation_column_generation!(
         counter += 1
 
         CGLP_results = path_formulation_column_generation_solve_linear_relaxation!(
-            model,
+            rmp,
             CG_params,
             printlist,
-            z,
-            pool,
-            SR3_constraints,
             data,
             ;
             verbose = options.verbose,
@@ -617,16 +642,9 @@ function path_formulation_column_generation!(
             converged = true
         end
 
-        mp_constraint_time = add_paths_to_path_model!(
-            model,
-            z,
-            pool,
-            generated_paths,
-            SR3_constraints,
-            data, 
-        )
+        mp_constraint_time = add_paths_to_path_model!(rmp, generated_paths, data)
 
-        push!(CG_params["number_of_paths"], n_active_columns(pool))
+        push!(CG_params["number_of_paths"], n_active_columns(rmp.pool))
         push!(
             CG_params["lp_relaxation_constraint_time_taken"],
             mp_constraint_time,
@@ -695,13 +713,12 @@ function path_formulation_column_generation!(
 end
 
 function path_formulation_solve_integer_model!(
-    model::Model,
-    z::Vector{VariableRef},
-    pool::ColumnPool,
+    rmp::RestrictedMaster,
     printlist::Vector{String},
     ;
     verbose::Bool = true,
 )
+    (; model, z, pool) = rmp
     for id in active_column_ids(pool)
         JuMP.set_integer(z[id])
     end
@@ -782,15 +799,14 @@ end
 
 
 function delete_paths_with_found_cycles_from_model!(
-    model::Model,
-    z::Vector{VariableRef},
-    pool::ColumnPool,
+    rmp::RestrictedMaster,
     cycles_lookup::Dict{
         Int,
         Set{Int},
     },
     data::EVRPData,
 )
+    (; model, z, pool) = rmp
     for id in active_column_ids(pool)
         path = pool.columns[id].path
         # check if path needs to be removed
@@ -926,18 +942,13 @@ function enumerate_violated_path_SRnk_inequalities(
 end
 
 function add_SR3_constraints_to_path_model!(
-    model::Model, 
-    z::Vector{VariableRef},
-    pool::ColumnPool,
-    SR3_constraints::Dict{
-        NTuple{3, Int},
-        ConstraintRef
-    }, 
+    rmp::RestrictedMaster,
     generated_SR3_list::Vector{Tuple{Float64, NTuple{3, Int}}}, 
 )
+    (; model, z, pool) = rmp
     for item in generated_SR3_list
         S = item[2]
-        SR3_constraints[S] = @constraint(
+        rmp.SR3_constraints[S] = @constraint(
             model,
             sum(
                 floor(sum(pool.columns[id].path.served[collect(S)]) / 2) * z[id]
@@ -1098,7 +1109,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         verbose,
     )
 
-    model, z = path_formulation_build_model(
+    rmp = path_formulation_build_model(
         data, pool,
         ; 
         Env = Env,
@@ -1109,7 +1120,6 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     local CGIP_results
     local converged = false
 
-    SR3_constraints = Dict{NTuple{3, Int}, ConstraintRef}()
     SR3_list = Tuple{Float64, NTuple{3, Int}}[]
     CGLP_all_results = Dict[]
     CGIP_all_results = Dict[]
@@ -1133,9 +1143,8 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
 
         # Run column generation
         (timed_out, CGLP_results, CG_params) = path_formulation_column_generation!(
-            model, z, SR3_constraints,
+            rmp,
             data, graph, settings, options,
-            pool,
             printlist,
             ;
             ng_neighborhoods = ng_neighborhoods,
@@ -1163,9 +1172,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         )
 
         CGIP_results = path_formulation_solve_integer_model!(
-            model,
-            z,
-            pool,
+            rmp,
             printlist,
             ;
             verbose = verbose,
@@ -1211,7 +1218,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             cycles_lookup = detect_cycles_in_path_solution([p for (val, p) in CGLP_results["paths"]])
             entries_changed = 0
             if length(cycles_lookup) > 0 
-                delete_paths_with_found_cycles_from_model!(model, z, pool, cycles_lookup, data)
+                delete_paths_with_found_cycles_from_model!(rmp, cycles_lookup, data)
                 entries_changed = modify_ng_neighborhoods_with_found_cycles!(ng_neighborhoods, cycles_lookup)
                 continue_flag = true
                 iteration_params["method"] = "use_adaptive_ngroute"
@@ -1251,10 +1258,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             if length(implemented_SR3_list) != 0
                 append!(SR3_list, implemented_SR3_list)
                 # Add violated inequalities to master problem
-                add_SR3_constraints_to_path_model!(
-                    model, z, pool, 
-                    SR3_constraints, implemented_SR3_list, 
-                )
+                add_SR3_constraints_to_path_model!(rmp, implemented_SR3_list)
                 iteration_params["method"] = "use_SR3_cuts"
                 iteration_params["implemented_SR3_cuts_count"] = length(implemented_SR3_list)
                 continue_flag = true
@@ -1286,10 +1290,10 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         end
     end
 
-    (some_paths, z_dict) = state_pair_dicts(pool, z)
+    (some_paths, z_dict) = state_pair_dicts(pool, rmp.z)
     return (
         CGLP_all_results, CGIP_all_results, CG_all_params, CG_all_ng_neighborhoods, all_params, printlist, 
-        some_paths, model, z_dict, SR3_constraints
+        some_paths, rmp.model, z_dict, rmp.SR3_constraints
     )
 end
 
