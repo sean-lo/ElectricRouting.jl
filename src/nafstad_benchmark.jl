@@ -843,7 +843,10 @@ function solve_pricing_problem(
     negative_path_labels = Tuple{Float64, NPathLabel}[]
     for (cost, nodes) in routes
         p = replay_npath(nodes, data, modified_costs, G, settings, ng_neighborhoods, cuts)
-        if !isapprox(p.cost, cost; rtol = 1e-9, atol = 1e-6)
+        # Duals can reach the artificial cost (1e10), and then arc costs that
+        # cancel leave rounding errors in the two sums well above 1e-6.
+        arc_cost_scale = sum(abs(modified_costs[nodes[k], nodes[k+1]]) for k in 1:length(nodes)-1)
+        if !isapprox(p.cost, cost; rtol = 1e-9, atol = 1e-6 + 1e-12 * arc_cost_scale)
             error("Route $nodes: reduced cost $(p.cost) when rebuilt, $cost when joined.")
         end
         push!(negative_path_labels, (p.cost, p))
