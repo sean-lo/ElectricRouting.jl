@@ -1123,6 +1123,138 @@ function separate_SR3_cuts(
     return implemented_SR3_list
 end
 
+"""
+    NodeResult
+
+Outcome of `solve_node!`:
+- `status`: `:optimal` if column generation converged; `:infeasible` if it
+  converged with an artificial column or an arc-set slack in the solution;
+  `:timed_out`; or `:errored` if the LP failed or column generation cycled;
+- `objective`, `z` (values by column id) and `paths` (support, as
+  `(value, path)`) of the last LP solved;
+- `elementary`: whether no path in `paths` visits a customer twice;
+- the number of column generation iterations, ng-route expansions and SR3
+  rounds, and the time taken.
+
+`objective`, `z`, `paths` and `elementary` are meaningful only if
+`status` is `:optimal` or `:infeasible`.
+"""
+struct NodeResult
+    status::Symbol
+    objective::Float64
+    z::Vector{Float64}
+    paths::Vector{Tuple{Float64, Path}}
+    elementary::Bool
+    n_CG_iterations::Int
+    n_ngroute_expansions::Int
+    n_SR3_rounds::Int
+    time_taken::Float64
+end
+
+"Whether an arc-set row of `rmp` uses its slack in the last LP solution."
+uses_arc_set_slacks(rmp::RestrictedMaster) = any(
+    value(slack) > 1e-6
+    for (_, slack) in values(rmp.arc_set_rows)
+)
+
+"""
+    solve_node!(rmp, data, graph, settings, options, ng_neighborhoods;
+        max_SR3_rounds = typemax(Int), SR3_tailing_off_tol = 0.0,
+        cutoff = Inf, time_limit = Inf, printlist = String[])
+
+Solve the LP relaxation of the master `rmp`, with routes restricted to
+`graph`, by column generation. Repeat until a stopping rule below holds:
+1. run column generation to convergence;
+2. if `options.use_adaptive_ngroute` and a path of the LP solution has a
+   cycle, grow `ng_neighborhoods` (deleting the cyclic columns) and go to 1;
+3. stop if the LP value is at least `cutoff`, if `options.use_SR3_cuts`
+   is false, if `max_SR3_rounds` rounds of cuts have been added, or if the
+   last round raised the LP value by less than `SR3_tailing_off_tol` times
+   its absolute value;
+4. otherwise add at most `options.max_SR3_cuts` violated SR3 cuts; stop if
+   there are none, else go to 1.
+Return a `NodeResult`.
+"""
+function solve_node!(
+    rmp::RestrictedMaster,
+    data::EVRPData,
+    graph::EVRPGraph,
+    settings::ProblemSettings,
+    options::CGOptions,
+    ng_neighborhoods::BitMatrix,
+    ;
+    max_SR3_rounds::Int = typemax(Int),
+    SR3_tailing_off_tol::Float64 = 0.0,
+    cutoff::Float64 = Inf,
+    time_limit::Float64 = Inf,
+    printlist::Vector{String} = String[],
+)
+    start_time = time()
+    n_CG_iterations = 0
+    n_ngroute_expansions = 0
+    n_SR3_rounds = 0
+    objective_before_cuts = -Inf
+
+    result(status, objective, z, paths) = NodeResult(
+        status, objective, z, paths,
+        isempty(detect_cycles_in_path_solution([p for (_, p) in paths])),
+        n_CG_iterations, n_ngroute_expansions, n_SR3_rounds,
+        time() - start_time,
+    )
+
+    while true
+        (timed_out, lp, CG_params) = path_formulation_column_generation!(
+            rmp, data, graph, settings, options, printlist,
+            ;
+            ng_neighborhoods = ng_neighborhoods,
+            time_limit = time_limit - (time() - start_time),
+        )
+        n_CG_iterations += CG_params["counter"]
+        if lp["errored"] || CG_params["cycled"]
+            return result(:errored, NaN, Float64[], Tuple{Float64, Path}[])
+        end
+        lp_paths = collect_path_solution_support(lp, rmp.pool, data)
+        if timed_out
+            return result(:timed_out, lp["objective"], lp["z"], lp_paths)
+        end
+        # Read before the master is modified below, which discards the solution
+        if lp["artificial"] || uses_arc_set_slacks(rmp)
+            return result(:infeasible, lp["objective"], lp["z"], lp_paths)
+        end
+
+        if options.use_adaptive_ngroute
+            (found_cycles, entries_changed) = expand_ngroute_neighborhoods!(
+                rmp, ng_neighborhoods, lp_paths, data,
+            )
+            if found_cycles
+                n_ngroute_expansions += 1
+                add_message!(printlist, "Expanded ng-route neighborhoods by $(entries_changed)\n", options.verbose)
+                continue
+            end
+        end
+
+        objective = lp["objective"]
+        if (
+            objective ≥ cutoff
+            || !options.use_SR3_cuts
+            || n_SR3_rounds ≥ max_SR3_rounds
+            || (
+                n_SR3_rounds > 0
+                && objective - objective_before_cuts < SR3_tailing_off_tol * abs(objective)
+            )
+        )
+            return result(:optimal, objective, lp["z"], lp_paths)
+        end
+        cuts = separate_SR3_cuts(lp_paths, data, options, printlist)
+        if isempty(cuts)
+            return result(:optimal, objective, lp["z"], lp_paths)
+        end
+        add_SR3_constraints_to_path_model!(rmp, cuts)
+        n_SR3_rounds += 1
+        objective_before_cuts = objective
+    end
+end
+
 function parse_pricing_method(method::String)
     method == "subpath" && return SubpathStitching()
     method == "monodirectional" && return Monodirectional()
