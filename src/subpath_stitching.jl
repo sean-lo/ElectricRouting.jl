@@ -66,7 +66,7 @@ Base.@kwdef mutable struct PPathLabel <: Label
     time_end_earliest::Float64
     charge_end_max::Float64
     load::Int
-    subpath_label_vkeys::Vector{SUBPATH_VKEY_TYPE}
+    subpaths::Vector{SubpathLabel}
     charging_amounts_max::Vector{Float64}
     charging_amounts::Vector{Float64}
     nodes::Vector{Int}
@@ -81,7 +81,7 @@ function Base.show(io::IO, p::PPathLabel)
         time:               %g
         charge:             %g
         load:               %d
-        subpath_labels:     %s
+        subpaths:           %s
         ng-route:           %s
         cuts:               %s
     )""",
@@ -90,7 +90,7 @@ function Base.show(io::IO, p::PPathLabel)
         p.time_end_earliest,
         p.charge_end_max,
         p.load,
-        p.subpath_label_vkeys,
+        [s.nodes for s in p.subpaths],
         findall(x -> x == 1, p.ng_fset),
         findall(x -> x == 1, p.cut_flabels)
     )
@@ -470,7 +470,7 @@ function create_new_path_label(
         time_end_earliest = 0,
         charge_end_max = data.B,
         load = 0,
-        subpath_label_vkeys = SUBPATH_VKEY_TYPE[],
+        subpaths = SubpathLabel[],
         charging_amounts_max = Float64[],
         charging_amounts = Float64[],
         nodes = Int[starting_node,],
@@ -627,7 +627,7 @@ function compute_new_path(
     end
 
     # Charging before s, except before the first subpath
-    if length(current_path.subpath_label_vkeys) > 0
+    if length(current_path.subpaths) > 0
         amount_charged = charge_end_max_before_subpath - current_path.charge_end_max
         charging_amounts_max = push_copy(current_path.charging_amounts_max, amount_charged)
         charging_amounts = push_copy(current_path.charging_amounts, amount_charged)
@@ -641,7 +641,7 @@ function compute_new_path(
         time_end_earliest = new_time_end_earliest,
         charge_end_max = new_charge_end_max,
         load = (settings.use_load ? new_load : current_path.load),
-        subpath_label_vkeys = push_copy(current_path.subpath_label_vkeys, get_vkey(s)),
+        subpaths = push_copy(current_path.subpaths, s),
         charging_amounts_max = charging_amounts_max,
         charging_amounts = charging_amounts,
         nodes = append_copy(current_path.nodes, s.nodes, 2),
@@ -870,17 +870,6 @@ function convert_path_label_to_path(
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
-    all_subpath_labels::Dict{
-        Int,
-        Dict{
-            Int,
-            SortedDict{
-                SUBPATH_VKEY_TYPE,
-                SubpathLabel,
-                Base.Order.ForwardOrdering,
-            },
-        },
-    },
 )
     """
     Converts a PPathLabel into a Path.
@@ -888,10 +877,10 @@ function convert_path_label_to_path(
     """
     current_time, current_charge = (0.0, Float64(data.B))
     prev_time, prev_charge = current_time, current_charge
-    subpath_label_vkeys = copy(path_label.subpath_label_vkeys)
+    subpath_labels = copy(path_label.subpaths)
     charging_amounts = copy(path_label.charging_amounts)
-    @assert length(subpath_label_vkeys) == length(charging_amounts) + 1
-    current_node = subpath_label_vkeys[1][end][1]
+    @assert length(subpath_labels) == length(charging_amounts) + 1
+    current_node = subpath_labels[1].nodes[1]
 
     p = Path(
         subpaths = Subpath[],
@@ -901,11 +890,10 @@ function convert_path_label_to_path(
         arcs = NTuple{2, Int}[],
     )
     while true
-        subpath_label_vkey = popfirst!(subpath_label_vkeys)
-        prev_node = subpath_label_vkey[end][1]
+        subpath_label = popfirst!(subpath_labels)
+        prev_node = subpath_label.nodes[1]
         @assert prev_node == current_node
-        current_node = subpath_label_vkey[end][end]
-        subpath_label = all_subpath_labels[prev_node][current_node][subpath_label_vkey]
+        current_node = subpath_label.nodes[end]
         prev_time = current_time
         prev_charge = current_charge
         current_time = max(
@@ -971,17 +959,6 @@ function get_paths_from_negative_path_labels(
     graph::EVRPGraph,
     settings::ProblemSettings,
     path_labels::Vector{Tuple{Float64, PPathLabel}},
-    subpath_labels::Dict{
-        Int,
-        Dict{
-            Int,
-            SortedDict{
-                SUBPATH_VKEY_TYPE,
-                SubpathLabel,
-                Base.Order.ForwardOrdering,
-            },
-        },
-    },
 )
     generated_paths = Dict{
         StatePair, 
@@ -991,7 +968,6 @@ function get_paths_from_negative_path_labels(
         p = convert_path_label_to_path(
             path_label, 
             data, graph, settings,
-            subpath_labels,
         )
         add_path_to_generated_paths!(generated_paths, c, p)
     end
@@ -1072,7 +1048,6 @@ function solve_pricing_problem(
     generated_paths = get_paths_from_negative_path_labels(
         data, graph, settings,
         negative_path_labels,
-        subpath_labels,
     )
     return PricingResult(
         false, # timed_out
