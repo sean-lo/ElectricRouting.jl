@@ -48,20 +48,6 @@ Base.@kwdef mutable struct BPathLabel <: Label
     cut_flabels::BitVector
 end
 
-Base.copy(p::BPathLabel) = BPathLabel(
-    p.cost,
-    copy(p.nodes),
-    copy(p.excesses),
-    copy(p.slacks),
-    p.recharged,
-    p.time_mincharge,
-    p.time_maxcharge,
-    p.time_maxrecharge,
-    p.load,
-    copy(p.ng_fset),
-    copy(p.cut_flabels),
-)
-
 # Note: get_vkey() is a key, not for comparison
 get_vkey(p::BPathLabel) = (
     # Necessary for sorting purposes

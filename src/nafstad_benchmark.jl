@@ -38,16 +38,6 @@ Base.@kwdef mutable struct NPathLabel <: Label
     cut_flabels::BitVector
 end
 
-# `f` is never mutated: extensions build a new function
-Base.copy(p::NPathLabel) = NPathLabel(
-    p.cost,
-    copy(p.nodes),
-    p.f,
-    p.load,
-    copy(p.ng_fset),
-    copy(p.cut_flabels),
-)
-
 # Note: get_vkey() is a key, not for comparison
 get_vkey(p::NPathLabel) = (
     # Necessary for sorting purposes

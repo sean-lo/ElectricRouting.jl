@@ -15,23 +15,6 @@ Base.@kwdef mutable struct SubpathLabel <: Label
     cut_blabels::BitVector
 end
 
-Base.copy(s::SubpathLabel) = SubpathLabel(
-    s.cost,
-    s.time_taken,
-    s.time_end_earliest,
-    s.time_start_latest,
-    s.P,
-    s.Q,
-    s.charge_taken,
-    s.load,
-    copy(s.nodes),
-    copy(s.ng_fset),
-    copy(s.ng_bset),
-    copy(s.ng_residue),
-    copy(s.cut_flabels),
-    copy(s.cut_blabels),
-)
-
 function Base.show(io::IO, s::SubpathLabel)
     @printf(io, """SubpathLabel(
         cost:       %e
@@ -90,19 +73,6 @@ Base.@kwdef mutable struct PPathLabel <: Label
     ng_fset::BitVector
     cut_flabels::BitVector
 end
-
-Base.copy(p::PPathLabel) = PPathLabel(
-    p.cost,
-    p.time_end_earliest,
-    p.charge_end_max,
-    p.load,
-    copy(p.subpath_label_vkeys),
-    copy(p.charging_amounts_max),
-    copy(p.charging_amounts),
-    copy(p.nodes),
-    copy(p.ng_fset),
-    copy(p.cut_flabels),
-)
 
 function Base.show(io::IO, p::PPathLabel)
     @printf(io, """PPathLabel(
