@@ -361,16 +361,16 @@ end
 
 Minimum reduced cost of the routes from each start depot, given the
 nondominated path labels `all_path_labels[start_depot][end_depot]` at the
-end of labeling (buckets sorted by reduced cost, cut duals included). The
+end of labeling (each sorted by reduced cost, cut duals included). The
 empty route at a start depot is among the labels, with reduced cost 0, so
 the minimum is at most 0 at depots where it is kept.
 """
 function min_reduced_costs(
-    all_path_labels::Dict{Int, Dict{Int, SortedDict{K, L, Base.Order.ForwardOrdering}}},
-) where {K <: Tuple, L <: Label}
+    all_path_labels::Dict{Int, Dict{Int, Vector{L}}},
+) where {L <: Label}
     return Dict{Int, Float64}(
         start_depot => minimum(
-            (first(values(bucket)).cost for bucket in values(labels) if !isempty(bucket));
+            (first(bucket).cost for bucket in values(labels) if !isempty(bucket));
             init = Inf,
         )
         for (start_depot, labels) in pairs(all_path_labels)
@@ -1658,75 +1658,62 @@ allocating.
 end
 
 """
-    add_label_to_collection!(collection, label, vkey, dominates)
+    add_label_to_collection!(collection, label, dominates)
 
-Add `label` under key `vkey` to `collection`, the nondominated labels at one
-node, unless a label in it dominates `label`; remove the labels that `label`
-dominates. Return whether `label` was added. `dominates(l1, l2)` is the
-dominance test of the labeling algorithm.
+Add `label` to `collection`, the nondominated labels at one node sorted by
+`get_vkey` (so by reduced cost first), unless a label in it dominates
+`label`; remove the labels that `label` dominates, marking them `dominated`.
+Return whether `label` was added. `dominates(l1, l2)` is the dominance test of
+the labeling algorithm.
 
-Keys start with the reduced cost, so `collection` lists labels by increasing
-cost. Labels cheaper than `label` are only tested for dominating it; the
-others, including those of equal cost, are only tested for being dominated
-by it.
+Labels cheaper than `label` are only tested for dominating it; the others,
+including those of equal cost, are only tested for being dominated by it.
 """
 function add_label_to_collection!(
-    collection::SortedDict{K, L, Base.Order.ForwardOrdering},
+    collection::Vector{L},
     label::L,
-    vkey::K,
     dominates::F,
-) where {K <: Tuple, L <: Label, F}
-    added = true
-    switched = false
-    for (vkey2, label2) in collection
-        if !switched && label.cost > label2.cost
-            # label cannot dominate label2; label2 may dominate label
+) where {L <: Label, F}
+    n_kept = 0  # labels kept so far, moved to the front of collection
+    for label2 in collection
+        if label.cost > label2.cost
+            # label2 is cheaper: it may dominate label, not the reverse
             if dominates(label2, label)
-                added = false
-                break
+                return false
             end
-            continue
+            keep = true
+        else
+            # label2 costs at least as much: label may dominate it
+            keep = !dominates(label, label2)
+            if !keep
+                label2.dominated = true
+            end
         end
-        switched = true
-        # label.cost ≤ label2.cost: label may dominate label2
-        if dominates(label, label2)
-            pop!(collection, vkey2)
+        if keep
+            n_kept += 1
+            collection[n_kept] = label2
         end
     end
-    if added
-        insert!(collection, vkey, label)
-    end
-    return added
+    resize!(collection, n_kept)
+    insert!(collection, searchsortedfirst(collection, label; by = get_vkey), label)
+    return true
 end
 
-new_unexplored_states(::BestFirst, ::Type{T}) where {T <: Tuple} = SortedSet{T}()
-new_unexplored_states(::BreadthFirst, ::Type{T}) where {T <: Tuple} = T[]
+"""
+    new_unexplored_states(exploration_method, K, L)
 
-function get_next_state!(
-    unexplored_states::Vector{T},
-) where {T <: Tuple}
-    return popfirst!(unexplored_states)
-end
+The queue of labels of type `L` still to be extended. `BestFirst()` pops the
+label with the smallest key `get_vkey(label)`, of type `K`; `BreadthFirst()`
+pops labels in the order they were pushed.
+"""
+new_unexplored_states(::BestFirst, ::Type{K}, ::Type{L}) where {K <: Tuple, L <: Label} = BinaryHeap{Tuple{K, L}}(Base.By(first))
+new_unexplored_states(::BreadthFirst, ::Type{K}, ::Type{L}) where {K <: Tuple, L <: Label} = L[]
 
-function get_next_state!(
-    unexplored_states::SortedSet{T},
-) where {T <: Tuple}
-    return pop!(unexplored_states)
-end
+pop_unexplored_label!(unexplored_states::BinaryHeap) = last(pop!(unexplored_states))
+pop_unexplored_label!(unexplored_states::Vector{<:Label}) = popfirst!(unexplored_states)
 
-function add_state_to_unexplored_states!(
-    unexplored_states::Vector{T},
-    state::T,
-) where {T <: Tuple}
-    push!(unexplored_states, state)
-end
-
-function add_state_to_unexplored_states!(
-    unexplored_states::SortedSet{T},
-    state::T,
-) where {T <: Tuple}
-    push!(unexplored_states, state)
-end
+push_unexplored_label!(unexplored_states::BinaryHeap, label::Label) = push!(unexplored_states, (get_vkey(label), label))
+push_unexplored_label!(unexplored_states::Vector{L}, label::L) where {L <: Label} = push!(unexplored_states, label)
 
 """
     LabelExtension
@@ -1743,52 +1730,51 @@ settings, cuts) and has methods for:
 - `label_dominates(ext, l1, l2)`: whether `l1` dominates `l2`;
 - `keep_extending(ext, node, label)`: whether a new label at `node` is
   extended further;
-- `label_node(ext, vkey)`: the node a label with key `vkey` is at (by default
-  the last node of a forward label).
+- `label_node(ext, label)`: the node `label` is at (by default its last
+  node, as for a forward label).
 """
 abstract type LabelExtension end
 
 successor_node(::LabelExtension, next_node::Int) = next_node
-label_node(::LabelExtension, vkey::Tuple) = vkey[end][end]
+label_node(::LabelExtension, label::Label) = label.nodes[end]
 
 """
     label_setting!(labels, unexplored_states, ext; start_time, time_limit)
 
-Extend the labels whose keys are in `unexplored_states` until none are left,
-keeping in `labels[node]` the nondominated labels at each node. Return `true`
-if the time limit, counted from `start_time`, was reached.
+Extend the labels in `unexplored_states` until none are left, keeping in
+`labels[node]` the nondominated labels at each node, sorted by `get_vkey` (so
+by reduced cost first). Labels dominated after they were queued are skipped. Return `true` if the
+time limit, counted from `start_time`, was reached.
 """
 function label_setting!(
-    labels::Dict{Int, SortedDict{K, L, Base.Order.ForwardOrdering}},
+    labels::Dict{Int, Vector{L}},
     unexplored_states,
     ext::LabelExtension,
     ;
     start_time::Float64 = time(),
     time_limit::Float64 = Inf,
-) where {K <: Tuple, L <: Label}
+) where {L <: Label}
     dominates = (l1, l2) -> label_dominates(ext, l1, l2)
     while !isempty(unexplored_states)
         if time() - start_time > time_limit
             return true
         end
 
-        # Retrieve most promising unexplored state
-        current_vkey = get_next_state!(unexplored_states)
-        current_node = label_node(ext, current_vkey)
-        if !haskey(labels[current_node], current_vkey)
+        # Retrieve most promising unexplored label
+        current_label = pop_unexplored_label!(unexplored_states)
+        if current_label.dominated
             continue
         end
 
-        current_label = labels[current_node][current_vkey]
+        current_node = label_node(ext, current_label)
         for successor in label_successors(ext, current_node, current_label)
             (feasible, new_label) = extend_label(ext, current_label, current_node, successor)
             !feasible && continue
 
             next_node = successor_node(ext, successor)
-            new_vkey = get_vkey(new_label)
-            added = add_label_to_collection!(labels[next_node], new_label, new_vkey, dominates)
+            added = add_label_to_collection!(labels[next_node], new_label, dominates)
             if added && keep_extending(ext, next_node, new_label)
-                add_state_to_unexplored_states!(unexplored_states, new_vkey)
+                push_unexplored_label!(unexplored_states, new_label)
             end
         end
     end

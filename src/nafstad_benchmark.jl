@@ -27,7 +27,8 @@ node through `nodes`:
   of charge y on [0, y_max] (after charging, at a station), nondecreasing;
   `f(0)` is the earliest departure time and `y_max` the largest charge the
   vehicle can leave with;
-- `load`, `ng_fset` (ng-route memory), `cut_flabels` (SR3 cut states).
+- `load`, `ng_fset` (ng-route memory), `cut_flabels` (SR3 cut states);
+- `dominated`: whether a dominating label removed it from its node's labels.
 """
 Base.@kwdef mutable struct NPathLabel <: Label
     cost::Float64
@@ -36,9 +37,10 @@ Base.@kwdef mutable struct NPathLabel <: Label
     load::Int
     ng_fset::BitVector
     cut_flabels::BitVector
+    dominated::Bool = false
 end
 
-# Note: get_vkey() is a key, not for comparison
+# Priority of a label in best-first labeling: smallest first
 get_vkey(p::NPathLabel) = (
     # Necessary for sorting purposes
     p.cost,
@@ -46,7 +48,7 @@ get_vkey(p::NPathLabel) = (
     p.f.ys[1],
     - p.f.xs[end],
     p.load,
-    # Necessary to uniquely determine a path
+    # Breaks the remaining ties deterministically
     p.nodes,
 )
 
@@ -252,19 +254,14 @@ function generate_npath_labels_from_node(
     start_time = time()
 
     path_labels = Dict(
-        current_node => SortedDict{
-            NPATH_VKEY_TYPE,
-            NPathLabel,
-            Base.Order.ForwardOrdering,
-        }(Base.Order.ForwardOrdering())
+        current_node => NPathLabel[]
         for current_node in data.N_nodes
     )
-    unexplored_states = new_unexplored_states(pricing_exploration_method, NPATH_VKEY_TYPE)
+    unexplored_states = new_unexplored_states(pricing_exploration_method, NPATH_VKEY_TYPE, NPathLabel)
 
     p = create_new_npath_label(starting_node, data; n_cuts = num_cuts(cuts))
-    vkey = get_vkey(p)
-    path_labels[starting_node][vkey] = p
-    add_state_to_unexplored_states!(unexplored_states, vkey)
+    push!(path_labels[starting_node], p)
+    push_unexplored_label!(unexplored_states, p)
     ext = NPathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts, G, time_threshold)
     timed_out = label_setting!(
         path_labels, unexplored_states, ext;
@@ -298,11 +295,7 @@ function generate_npath_labels_all(
         Int,
         Dict{
             Int,
-            SortedDict{
-                NPATH_VKEY_TYPE,
-                NPathLabel,
-                Base.Order.ForwardOrdering,
-            }
+            Vector{NPathLabel}
         }
     }()
 
@@ -328,7 +321,7 @@ function generate_npath_labels_all(
 
     # Empty depot-to-depot paths have two nodes
     for depot in data.N_depots
-        for path in values(all_path_labels[depot][depot])
+        for path in all_path_labels[depot][depot]
             if length(path.nodes) == 1
                 path.nodes = [depot, depot]
             end
@@ -349,11 +342,7 @@ function get_negative_npath_labels(
         Int,
         Dict{
             Int,
-            SortedDict{
-                NPATH_VKEY_TYPE,
-                NPathLabel,
-                Base.Order.ForwardOrdering,
-            },
+            Vector{NPathLabel},
         },
     },
 )
@@ -361,7 +350,7 @@ function get_negative_npath_labels(
         (path_label.cost, path_label)
         for depot_labels in values(path_labels)
         for bucket in values(depot_labels)
-        for path_label in values(bucket)
+        for path_label in bucket
         if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
     ]
 end
@@ -645,8 +634,8 @@ function merge_npath_labels(
     modified_costs::Matrix{Float64},
     settings::ProblemSettings,
     cuts::CutFamily,
-    fwd_labels::Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}},
-    bwd_labels::Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}},
+    fwd_labels::Dict{Int, Dict{Int, Vector{NPathLabel}}},
+    bwd_labels::Dict{Int, Dict{Int, Vector{NPathLabel}}},
     time_threshold::Float64,
 )
     min_reduced_cost = Dict{Int, Float64}(o => 0.0 for o in keys(fwd_labels))
@@ -664,14 +653,14 @@ function merge_npath_labels(
             # sorted by cost, and cuts only add to the cost
             min_completion_cost = minimum(
                 (
-                    modified_costs[i, j] + first(values(bwd[j])).cost
+                    modified_costs[i, j] + first(bwd[j]).cost
                     for j in successors
                     for (d, bwd) in pairs(bwd_labels)
                     if !(j in data.N_depots && j != d) && !isempty(bwd[j])
                 );
                 init = Inf,
             )
-            for p in values(fwd_i)
+            for p in fwd_i
                 if p.cost + min_completion_cost ≥ 0
                     break
                 end
@@ -697,7 +686,7 @@ function merge_npath_labels(
                         if j in data.N_depots && j != d
                             continue
                         end
-                        for b in values(bwd[j])
+                        for b in bwd[j]
                             cost = p.cost + c_ij + b.cost
                             if cost ≥ 0
                                 break
@@ -807,8 +796,8 @@ function solve_pricing_problem(
     reversed_costs = permutedims(modified_costs)
     reversed_G = reflect_charging_time(G, data.B)
 
-    fwd_labels = Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}}()
-    bwd_labels = Dict{Int, Dict{Int, SortedDict{NPATH_VKEY_TYPE, NPathLabel, Base.Order.ForwardOrdering}}}()
+    fwd_labels = Dict{Int, Dict{Int, Vector{NPathLabel}}}()
+    bwd_labels = Dict{Int, Dict{Int, Vector{NPathLabel}}}()
     timed_out = false
     for depot in data.N_depots
         (timed_out, fwd_labels[depot]) = generate_npath_labels_from_node(

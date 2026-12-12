@@ -13,6 +13,8 @@ Base.@kwdef mutable struct SubpathLabel <: Label
     ng_residue::BitVector
     cut_flabels::BitVector
     cut_blabels::BitVector
+    # Whether a dominating label removed it from its node's labels
+    dominated::Bool = false
 end
 
 function Base.show(io::IO, s::SubpathLabel)
@@ -37,7 +39,7 @@ function Base.show(io::IO, s::SubpathLabel)
     )
 end
 
-# Note: get_vkey() is a key, not for comparison
+# Priority of a label in best-first labeling: smallest first
 get_vkey(s::SubpathLabel) = (
     # Necessary for sorting purposes
     s.cost, 
@@ -47,7 +49,7 @@ get_vkey(s::SubpathLabel) = (
     s.Q,
     s.charge_taken,
     s.load,
-    # Necessary to uniquely determine a subpath
+    # Breaks the remaining ties deterministically
     s.nodes, 
 )
 
@@ -72,6 +74,8 @@ Base.@kwdef mutable struct PPathLabel <: Label
     nodes::Vector{Int}
     ng_fset::BitVector
     cut_flabels::BitVector
+    # Whether a dominating label removed it from its node's labels
+    dominated::Bool = false
 end
 
 function Base.show(io::IO, p::PPathLabel)
@@ -96,7 +100,7 @@ function Base.show(io::IO, p::PPathLabel)
     )
 end
 
-# Note: get_vkey() is a key, not for comparison
+# Priority of a label in best-first labeling: smallest first
 get_vkey(p::PPathLabel) = (
     # Necessary for sorting purposes
     p.cost,
@@ -104,7 +108,7 @@ get_vkey(p::PPathLabel) = (
     p.time_end_earliest,
     - p.charge_end_max,
     p.load,
-    # Necessary to uniquely determine a subpath
+    # Breaks the remaining ties deterministically
     p.nodes,
 )
 
@@ -358,14 +362,10 @@ function generate_subpath_labels_from_node(
 
     # Initialize data structures
     subpath_labels = Dict(
-        current_node => SortedDict{
-            SUBPATH_VKEY_TYPE,
-            SubpathLabel,
-            Base.Order.ForwardOrdering,
-        }(Base.Order.ForwardOrdering())
+        current_node => SubpathLabel[]
         for current_node in data.N_nodes
     )
-    unexplored_states = new_unexplored_states(pricing_exploration_method, SUBPATH_VKEY_TYPE)
+    unexplored_states = new_unexplored_states(pricing_exploration_method, SUBPATH_VKEY_TYPE, SubpathLabel)
 
     s = create_new_subpath_label(
         starting_node,
@@ -374,9 +374,8 @@ function generate_subpath_labels_from_node(
         n_cuts = num_cuts(cuts),
         ng_neighborhoods = ng_neighborhoods,
     )
-    vkey = get_vkey(s)
-    subpath_labels[starting_node][vkey] = s
-    add_state_to_unexplored_states!(unexplored_states, vkey)
+    push!(subpath_labels[starting_node], s)
+    push_unexplored_label!(unexplored_states, s)
     ext = SubpathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts)
     timed_out = label_setting!(
         subpath_labels, unexplored_states, ext;
@@ -393,14 +392,7 @@ function generate_subpath_labels_from_node(
     end
 
     ## Remove empty initial subpath
-    s = create_new_subpath_label(
-        starting_node,
-        data,
-        ;
-        n_cuts = num_cuts(cuts),
-        ng_neighborhoods = ng_neighborhoods,
-    )
-    pop!(subpath_labels[starting_node], get_vkey(s))
+    filter!(s -> length(s.nodes) > 1, subpath_labels[starting_node])
 
     return (false, subpath_labels)
 
@@ -424,11 +416,7 @@ function generate_subpath_labels_all(
         Int,
         Dict{
             Int,
-            SortedDict{
-                SUBPATH_VKEY_TYPE,
-                SubpathLabel,
-                Base.Order.ForwardOrdering,
-            },
+            Vector{SubpathLabel},
         },
     }()
     # Threads.@threads for starting_node in data.N_depots_charging
@@ -705,11 +693,7 @@ struct PPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
         Int,
         Dict{
             Int,
-            SortedDict{
-                SUBPATH_VKEY_TYPE,
-                SubpathLabel,
-                Base.Order.ForwardOrdering,
-            },
+            Vector{SubpathLabel},
         },
     }
     settings::S
@@ -719,7 +703,7 @@ end
 label_successors(ext::PPathExtension, node::Int, ::PPathLabel) = (
     (next_node, s)
     for next_node in ext.data.N_depots_charging
-    for s in values(ext.subpath_labels[node][next_node])
+    for s in ext.subpath_labels[node][next_node]
 )
 
 successor_node(::PPathExtension, (next_node, _)::Tuple{Int, SubpathLabel}) = next_node
@@ -739,11 +723,7 @@ function generate_path_labels_from_node(
         Int, 
         Dict{
             Int,
-            SortedDict{
-                SUBPATH_VKEY_TYPE,
-                SubpathLabel,
-                Base.Order.ForwardOrdering,
-            },
+            Vector{SubpathLabel},
         }
     },
     starting_node::Int,
@@ -758,14 +738,10 @@ function generate_path_labels_from_node(
 
     # Initialize data structures
     path_labels = Dict(
-        current_node => SortedDict{
-            PPATH_VKEY_TYPE,
-            PPathLabel,
-            Base.Order.ForwardOrdering,
-        }(Base.Order.ForwardOrdering())
+        current_node => PPathLabel[]
         for current_node in data.N_depots_charging
     )
-    unexplored_states = new_unexplored_states(pricing_exploration_method, PPATH_VKEY_TYPE)
+    unexplored_states = new_unexplored_states(pricing_exploration_method, PPATH_VKEY_TYPE, PPathLabel)
 
     p = create_new_path_label(
         starting_node,
@@ -773,9 +749,8 @@ function generate_path_labels_from_node(
         ;
         n_cuts = num_cuts(cuts),
     )
-    vkey = get_vkey(p)
-    path_labels[starting_node][vkey] = p
-    add_state_to_unexplored_states!(unexplored_states, vkey)
+    push!(path_labels[starting_node], p)
+    push_unexplored_label!(unexplored_states, p)
     ext = PPathExtension(data, graph, subpath_labels, settings, cuts)
     timed_out = label_setting!(
         path_labels, unexplored_states, ext;
@@ -792,11 +767,7 @@ function generate_path_labels_all(
         Int, 
         Dict{
             Int,
-            SortedDict{
-                SUBPATH_VKEY_TYPE,
-                SubpathLabel,
-                Base.Order.ForwardOrdering,
-            },
+            Vector{SubpathLabel},
         }
     },
     settings::ProblemSettings,
@@ -812,11 +783,7 @@ function generate_path_labels_all(
         Int,
         Dict{
             Int,
-            SortedDict{
-                PPATH_VKEY_TYPE,
-                PPathLabel,
-                Base.Order.ForwardOrdering,
-            },
+            Vector{PPathLabel},
         },
     }()
     # Threads.@threads for starting_node in data.N_depots
@@ -848,11 +815,7 @@ function get_negative_path_labels_from_path_labels(
     path_labels::Dict{
         Int, Dict{
             Int, 
-            SortedDict{
-                PPATH_VKEY_TYPE,
-                PPathLabel,
-                Base.Order.ForwardOrdering,
-            },
+            Vector{PPathLabel},
         },
     },
 )
@@ -860,7 +823,7 @@ function get_negative_path_labels_from_path_labels(
         (path_label.cost, path_label)
         for (k, v) in pairs(path_labels)
         for (k_, v_) in pairs(v)
-        for path_label in values(v_)
+        for path_label in v_
         if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
     ]
 end
