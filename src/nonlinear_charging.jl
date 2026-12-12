@@ -20,14 +20,14 @@ abstract type PiecewiseLinearIncreasingFunction end
 
 struct PiecewiseLinearIncreasingConcaveFunction <: PiecewiseLinearIncreasingFunction
     N::Int
-    x_intervals::Vector{<:Real}
-    x_breakpoints::Vector{<:Real}
-    y_intervals::Vector{<:Real}
-    y_breakpoints::Vector{<:Real}
-    slopes::Vector{<:Real}
-    inv_slopes::Vector{<:Real}
-    max_val::Real
-    inv_max_val::Real
+    x_intervals::Vector{Float64}
+    x_breakpoints::Vector{Float64}
+    y_intervals::Vector{Float64}
+    y_breakpoints::Vector{Float64}
+    slopes::Vector{Float64}
+    inv_slopes::Vector{Float64}
+    max_val::Float64
+    inv_max_val::Float64
     function PiecewiseLinearIncreasingConcaveFunction(
         N::Int,
         x_intervals::Vector{<:Real}, 
@@ -54,16 +54,17 @@ struct PiecewiseLinearIncreasingConcaveFunction <: PiecewiseLinearIncreasingFunc
         @assert all(inv_slopes .== 1 ./ slopes)
         @assert max_val == Inf
         @assert inv_max_val == sum(y_intervals) == y_breakpoints[end]
+        # Concrete field types keep evaluation type-stable and allocation-free
         return new(
             N,
-            x_intervals,
-            x_breakpoints,
-            y_intervals,
-            y_breakpoints,
-            slopes,
-            inv_slopes,
-            max_val,
-            inv_max_val,
+            convert(Vector{Float64}, x_intervals),
+            convert(Vector{Float64}, x_breakpoints),
+            convert(Vector{Float64}, y_intervals),
+            convert(Vector{Float64}, y_breakpoints),
+            convert(Vector{Float64}, slopes),
+            convert(Vector{Float64}, inv_slopes),
+            Float64(max_val),
+            Float64(inv_max_val),
         )
     end
 end
@@ -111,14 +112,14 @@ montoya_charging_function(B::Real) = PiecewiseLinearIncreasingConcaveFunction(
 
 struct PiecewiseLinearIncreasingConvexFunction <: PiecewiseLinearIncreasingFunction
     N::Int
-    x_intervals::Vector{<:Real}
-    x_breakpoints::Vector{<:Real}
-    y_intervals::Vector{<:Real}
-    y_breakpoints::Vector{<:Real}
-    slopes::Vector{<:Real}
-    inv_slopes::Vector{<:Real}
-    max_val::Real
-    inv_max_val::Real
+    x_intervals::Vector{Float64}
+    x_breakpoints::Vector{Float64}
+    y_intervals::Vector{Float64}
+    y_breakpoints::Vector{Float64}
+    slopes::Vector{Float64}
+    inv_slopes::Vector{Float64}
+    max_val::Float64
+    inv_max_val::Float64
     function PiecewiseLinearIncreasingConvexFunction(
         N::Int,
         x_intervals::Vector{<:Real}, 
@@ -145,16 +146,17 @@ struct PiecewiseLinearIncreasingConvexFunction <: PiecewiseLinearIncreasingFunct
         @assert all(inv_slopes .== 1 ./ slopes)
         @assert max_val == sum(x_intervals) == x_breakpoints[end]
         @assert inv_max_val == Inf
+        # Concrete field types keep evaluation type-stable and allocation-free
         return new(
             N,
-            x_intervals,
-            x_breakpoints,
-            y_intervals,
-            y_breakpoints,
-            slopes,
-            inv_slopes,
-            max_val,
-            inv_max_val,
+            convert(Vector{Float64}, x_intervals),
+            convert(Vector{Float64}, x_breakpoints),
+            convert(Vector{Float64}, y_intervals),
+            convert(Vector{Float64}, y_breakpoints),
+            convert(Vector{Float64}, slopes),
+            convert(Vector{Float64}, inv_slopes),
+            Float64(max_val),
+            Float64(inv_max_val),
         )
     end
 end
