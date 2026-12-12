@@ -360,7 +360,7 @@ struct SubpathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     cuts::C
 end
 
-label_successors(ext::SubpathExtension, node::Int, ::SubpathLabel) = setdiff(outneighbors(ext.graph.G, node), node)
+label_successors(ext::SubpathExtension, node::Int, ::SubpathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
 
 extend_label(ext::SubpathExtension, s::SubpathLabel, node::Int, next_node::Int) = compute_new_subpath(
     s, ext.data, ext.graph, ext.modified_costs, node, next_node,

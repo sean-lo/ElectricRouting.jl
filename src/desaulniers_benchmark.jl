@@ -350,7 +350,7 @@ struct BPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     time_threshold::Float64
 end
 
-label_successors(ext::BPathExtension, node::Int, ::BPathLabel) = setdiff(outneighbors(ext.graph.G, node), node)
+label_successors(ext::BPathExtension, node::Int, ::BPathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
 
 extend_label(ext::BPathExtension, p::BPathLabel, node::Int, next_node::Int) = compute_new_bpath(
     p, ext.data, ext.modified_costs, node, next_node,

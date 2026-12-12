@@ -224,7 +224,7 @@ struct NPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     time_threshold::Float64
 end
 
-label_successors(ext::NPathExtension, node::Int, ::NPathLabel) = setdiff(outneighbors(ext.graph.G, node), node)
+label_successors(ext::NPathExtension, node::Int, ::NPathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
 
 extend_label(ext::NPathExtension, p::NPathLabel, node::Int, next_node::Int) = compute_new_npath(
     p, ext.data, ext.modified_costs, ext.G, node, next_node,
