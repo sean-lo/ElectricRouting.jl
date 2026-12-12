@@ -102,31 +102,70 @@ path_state_pair(p::Path) = (
 )
 
 """
+    ArcSetRow(arcs, sense, rhs)
+
+A master row on the number of times the routes use the arcs in `arcs`:
+`Σ_p (number of arcs of p in arcs) z_p ≥ rhs` if `sense == :ge`, or `≤ rhs`
+if `sense == :le`. Branching decisions are imposed as such rows. Two rows are
+equal if their arcs, sense and right-hand side are.
+"""
+struct ArcSetRow
+    arcs::Set{Tuple{Int, Int}}
+    sense::Symbol
+    rhs::Int
+    function ArcSetRow(arcs, sense::Symbol, rhs::Int)
+        sense in (:ge, :le) || throw(ArgumentError("sense must be :ge or :le, got :$sense"))
+        return new(Set{Tuple{Int, Int}}(arcs), sense, rhs)
+    end
+end
+
+Base.:(==)(r1::ArcSetRow, r2::ArcSetRow) = (
+    r1.arcs == r2.arcs 
+    && r1.sense == r2.sense 
+    && r1.rhs == r2.rhs
+)
+Base.hash(r::ArcSetRow, h::UInt) = hash((r.arcs, r.sense, r.rhs), h)
+
+"Coefficient of the path `p` in the row `row`: the number of its arcs in `row.arcs` (0 for artificial paths)."
+arc_set_coefficient(row::ArcSetRow, p::Path) = p.artificial ? 0 : count(in(row.arcs), p.arcs)
+
+"""
+Objective coefficient of the slack of an arc-set row: the cost of an
+artificial column, so that slacks, like artificial columns, are used only
+when the master is otherwise infeasible.
+"""
+const ARC_SET_SLACK_COST = 1e10
+
+"""
     RestrictedMaster
 
-The restricted master problem: the JuMP `model`, with rows `κ` (vehicles
-starting at each depot), `μ` (vehicles ending at each depot) and `ν`
-(customers covered); the variable `z[id]` of each column of `pool`; and the
-SR3 rows by customer triple.
+The restricted master problem:
+- the JuMP `model`, with rows `κ` (vehicles starting at each depot),
+  `μ` (vehicles ending at each depot) and `ν` (customers covered);
+- the variable `z[id]` of each column of `pool`;
+- the SR3 rows by customer triple; and
+- the arc-set rows, each with its slack variable.
 """
 struct RestrictedMaster
     model::Model
     z::Vector{VariableRef}
     pool::ColumnPool
     SR3_constraints::Dict{NTuple{3, Int}, ConstraintRef}
+    arc_set_rows::Dict{ArcSetRow, Tuple{ConstraintRef, VariableRef}}
 end
 
 """
     Duals
 
 Optimal duals of the restricted master: `κ` and `μ` by depot, `ν` by
-customer and `λ` by SR3 customer triple.
+customer, `λ` by SR3 customer triple and `arc_set` by arc-set row.
 """
 struct Duals
     κ::Dict{Int, Float64}
     μ::Dict{Int, Float64}
     ν::Vector{Float64}
     λ::Dict{NTuple{3, Int}, Float64}
+    arc_set::Dict{ArcSetRow, Float64}
 end
 
 function Duals(rmp::RestrictedMaster, data::EVRPData)
@@ -135,8 +174,12 @@ function Duals(rmp::RestrictedMaster, data::EVRPData)
         Dict(zip(data.N_depots, dual.(rmp.model[:μ]).data)),
         dual.(rmp.model[:ν]).data,
         Dict{NTuple{3, Int}, Float64}(
-            S => dual(con)
+            S => JuMP.dual(con)
             for (S, con) in pairs(rmp.SR3_constraints)
+        ),
+        Dict{ArcSetRow, Float64}(
+            row => JuMP.dual(con)
+            for (row, (con, _)) in pairs(rmp.arc_set_rows)
         ),
     )
 end
@@ -144,11 +187,16 @@ end
 """
     compute_arc_modified_costs(data, duals::Duals)
 
-Arc costs minus the duals of the rows that each arc enters or leaves.
+Arc costs minus the duals of the rows that each arc enters or leaves, and
+minus the duals of the arc-set rows that contain it.
 """
-compute_arc_modified_costs(data::EVRPData, duals::Duals) = compute_arc_modified_costs(
-    data, duals.κ, duals.μ, duals.ν,
-)
+function compute_arc_modified_costs(data::EVRPData, duals::Duals)
+    modified_costs = compute_arc_modified_costs(data, duals.κ, duals.μ, duals.ν)
+    for (row, dual_val) in pairs(duals.arc_set), (i, j) in row.arcs
+        modified_costs[i, j] -= dual_val
+    end
+    return modified_costs
+end
 
 function generate_artificial_paths(
     data::EVRPData,
@@ -341,7 +389,52 @@ function path_formulation_build_model(
     )
     @objective(model, Min, path_costs_expr)
 
-    return RestrictedMaster(model, z, pool, Dict{NTuple{3, Int}, ConstraintRef}())
+    return RestrictedMaster(
+        model, z, pool,
+        Dict{NTuple{3, Int}, ConstraintRef}(),
+        Dict{ArcSetRow, Tuple{ConstraintRef, VariableRef}}(),
+    )
+end
+
+"""
+    add_arc_set_row!(rmp, row)
+
+Add the arc-set row `row` to the master, over its active columns, with a
+nonnegative slack variable at cost `ARC_SET_SLACK_COST`.
+"""
+function add_arc_set_row!(rmp::RestrictedMaster, row::ArcSetRow)
+    (; model, z, pool) = rmp
+    haskey(rmp.arc_set_rows, row) && throw(ArgumentError("Arc-set row already in the master: $row"))
+    slack = @variable(model, lower_bound = 0)
+    set_objective_coefficient(model, slack, ARC_SET_SLACK_COST)
+    lhs = AffExpr(0.0)
+    for id in active_column_ids(pool)
+        val = arc_set_coefficient(row, pool.columns[id].path)
+        if val > 0
+            add_to_expression!(lhs, val, z[id])
+        end
+    end
+    con = if row.sense == :ge
+        @constraint(model, lhs + slack ≥ row.rhs)
+    else
+        @constraint(model, lhs - slack ≤ row.rhs)
+    end
+    rmp.arc_set_rows[row] = (con, slack)
+    return
+end
+
+"Remove the arc-set row `row` and its slack from the master."
+function remove_arc_set_row!(rmp::RestrictedMaster, row::ArcSetRow)
+    (con, slack) = pop!(rmp.arc_set_rows, row)
+    JuMP.delete(rmp.model, con)
+    JuMP.delete(rmp.model, slack)
+    return
+end
+
+"Remove the SR3 row on the customer triple `S` from the master."
+function remove_SR3_constraint!(rmp::RestrictedMaster, S::NTuple{3, Int})
+    JuMP.delete(rmp.model, pop!(rmp.SR3_constraints, S))
+    return
 end
 
 function check_path_in_SR3_constraint(
@@ -390,6 +483,13 @@ function add_paths_to_path_model!(
                 val = check_path_in_SR3_constraint(p_new, SR3_key)
                 if val > 0
                     set_normalized_coefficient(SR3_con, z[id], val)
+                end
+            end
+            # 7: add variable to arc-set rows (if applicable)
+            for (row, (con, _)) in pairs(rmp.arc_set_rows)
+                val = arc_set_coefficient(row, p_new)
+                if val > 0
+                    set_normalized_coefficient(con, z[id], val)
                 end
             end
         end
