@@ -4,6 +4,103 @@ using Suppressor
 using StatsBase: mean
 using Printf
 
+"""
+    Column(path, cost, state_pair)
+
+A column of the master problem: 
+- a route, 
+- its cost, and 
+- its start and end (location, time, charge) states.
+"""
+struct Column
+    path::Path
+    cost::Int
+    state_pair::StatePair
+end
+
+"""
+    ColumnPool()
+
+The columns of the master problem. A column's id is its position in
+`columns`, and the master's variable for it is `z[id]`. 
+- Ids are stable: removing a column only sets `removed[id]`. 
+- `lookup` maps a hash of a path's arcs to the ids of the columns with those arcs, 
+  to find duplicates without scanning the pool.
+"""
+struct ColumnPool
+    columns::Vector{Column}
+    removed::BitVector
+    lookup::Dict{UInt64, Vector{Int}}
+end
+
+ColumnPool() = ColumnPool(Column[], BitVector(), Dict{UInt64, Vector{Int}}())
+
+active_column_ids(pool::ColumnPool) = findall(!, pool.removed)
+
+n_active_columns(pool::ColumnPool) = count(!, pool.removed)
+
+"Id of the active column whose path equals `p`, or `nothing`."
+function find_column(pool::ColumnPool, p::Path)
+    for id in get(pool.lookup, hash(p.arcs), Int[])
+        if !pool.removed[id] && isequal(pool.columns[id].path, p)
+            return id
+        end
+    end
+    return nothing
+end
+
+"Add the path `p` to the pool and return its id."
+function add_column!(
+    pool::ColumnPool,
+    data::EVRPData,
+    p::Path,
+    state_pair::StatePair,
+)
+    push!(pool.columns, Column(p, compute_path_cost(data, p), state_pair))
+    push!(pool.removed, false)
+    id = length(pool.columns)
+    push!(get!(pool.lookup, hash(p.arcs), Int[]), id)
+    return id
+end
+
+"""
+    state_pair_dicts(pool, z)
+
+The active columns keyed by state pair, in id order: the dicts `some_paths`
+(paths) and `z` (variables, keyed by state pair and position) that the
+column generation driver returns.
+"""
+function state_pair_dicts(pool::ColumnPool, z::Vector{VariableRef})
+    some_paths = Dict{StatePair, Vector{Path}}()
+    z_dict = Dict{Tuple{StatePair, Int}, VariableRef}()
+    for id in active_column_ids(pool)
+        c = pool.columns[id]
+        paths = get!(some_paths, c.state_pair, Path[])
+        push!(paths, c.path)
+        z_dict[(c.state_pair, length(paths))] = z[id]
+    end
+    return (some_paths, z_dict)
+end
+
+"Values of the master's variables by column id (0 for removed columns)."
+column_values(z::Vector{VariableRef}, pool::ColumnPool) = [
+    pool.removed[id] ? 0.0 : value(z[id])
+    for id in eachindex(pool.columns)
+]
+
+"Whether an artificial column is used in the solution with values `z_values`."
+uses_artificial_columns(z_values::Vector{Float64}, pool::ColumnPool) = any(
+    z_values[id] > 1e-3
+    for id in eachindex(pool.columns)
+        if pool.columns[id].path.artificial
+)
+
+"Start and end states of the path `p`."
+path_state_pair(p::Path) = (
+    (p.subpaths[1].starting_node, p.subpaths[1].starting_time, p.subpaths[1].starting_charge),
+    (p.subpaths[end].current_node, p.subpaths[end].current_time, p.subpaths[end].current_charge)
+)
+
 function generate_artificial_paths(
     data::EVRPData,
 )
@@ -124,10 +221,7 @@ function add_path_to_generated_paths!(
     c::Float64,
     p::Path,
 )
-    state_pair = (
-        (p.subpaths[1].starting_node, p.subpaths[1].starting_time, p.subpaths[1].starting_charge),
-        (p.subpaths[end].current_node, p.subpaths[end].current_time, p.subpaths[end].current_charge)
-    )
+    state_pair = path_state_pair(p)
     if state_pair in keys(generated_paths)
         if !any(isequal(p, p2) for p2 in generated_paths[state_pair])
             push!(generated_paths[state_pair], (c, p))
@@ -141,21 +235,7 @@ end
 
 function path_formulation_build_model(
     data::EVRPData,
-    some_paths::Dict{
-        StatePair, 
-        Vector{Path},
-    },
-    path_costs::Dict{
-        StatePair, 
-        Vector{Int},
-    },
-    path_service::Dict{
-        Tuple{
-            StatePair, 
-            Int,
-        }, 
-        Vector{Int}
-    },
+    pool::ColumnPool,
     ;
     Env = nothing,
 )
@@ -167,27 +247,19 @@ function path_formulation_build_model(
     JuMP.set_attribute(model, "MIPGapAbs", 1e-3)
     JuMP.set_string_names_on_creation(model, false)
 
-    z = Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        VariableRef,
-    }(
-        (key, p) => @variable(model, lower_bound = 0)
-        for key in keys(some_paths)
-            for p in 1:length(some_paths[key])
-    )
+    z = VariableRef[@variable(model, lower_bound = 0) for _ in pool.columns]
+    ids = active_column_ids(pool)
     @constraint(
         model, 
         κ[n1 in data.N_depots],
         sum(
-            sum(
-                z[(state1, state2),p]
-                for p in 1:length(some_paths[(state1, state2)])
-            )
-            for (state1, state2) in keys(some_paths)
-                if state1[1] == n1 && state1[2] == 0 && state1[3] == data.B
+            z[id]
+            for id in ids
+                if (
+                    pool.columns[id].state_pair[1][1] == n1
+                    && pool.columns[id].state_pair[1][2] == 0
+                    && pool.columns[id].state_pair[1][3] == data.B
+                )
         )
         == data.v_start[n1]
     )
@@ -195,12 +267,9 @@ function path_formulation_build_model(
         model,
         μ[n2 in data.N_depots],
         sum(
-            sum(
-                z[(state1, state2),p]
-                for p in 1:length(some_paths[(state1, state2)])
-            )
-            for (state1, state2) in keys(some_paths)
-                if state2[1] == n2
+            z[id]
+            for id in ids
+                if pool.columns[id].state_pair[2][1] == n2
         )
         ≥ data.v_end[n2]
     )
@@ -208,11 +277,8 @@ function path_formulation_build_model(
         model,
         ν[j in data.N_customers],
         sum(
-            sum(
-                path_service[((state1, state2), j)][p] * z[(state1, state2), p]
-                for p in 1:length(some_paths[(state1, state2)])
-            )
-            for (state1, state2) in keys(some_paths)
+            pool.columns[id].path.served[j] * z[id]
+            for id in ids
         )
         >= 1
     )
@@ -220,11 +286,8 @@ function path_formulation_build_model(
         model, 
         path_costs_expr,
         sum(
-            sum(
-                path_costs[state_pair][p] * z[state_pair,p]
-                for p in 1:length(some_paths[state_pair])
-            )
-            for state_pair in keys(some_paths)
+            pool.columns[id].cost * z[id]
+            for id in ids
         )
     )
     @objective(model, Min, path_costs_expr)
@@ -241,28 +304,8 @@ end
 
 function add_paths_to_path_model!(
     model::Model,
-    z::Dict{
-        Tuple{
-            StatePair, 
-            Int,
-        }, 
-        VariableRef,
-    },
-    some_paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
-    path_costs::Dict{
-        StatePair,
-        Vector{Int},
-    },
-    path_service::Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        Vector{Int},
-    },
+    z::Vector{VariableRef},
+    pool::ColumnPool,
     generated_paths::Dict{
         StatePair,
         Vector{Tuple{Float64, Path}},
@@ -275,60 +318,34 @@ function add_paths_to_path_model!(
 )
     mp_constraint_start_time = time()
     for state_pair in keys(generated_paths)
-        if !(state_pair in keys(some_paths))
-            some_paths[state_pair] = Path[]
-            path_costs[state_pair] = Int[]
-            for i in 1:data.n_customers
-                path_service[(state_pair, i)] = Int[]
-            end
-            count = 0
-        else
-            count = length(some_paths[state_pair])
-        end
         for (c, p_new) in generated_paths[state_pair]
-            if state_pair in keys(some_paths)
-                for p in some_paths[state_pair]
-                    if isequal(p_new, p)
-                        throw(ErrorException("""
-                        Generated path already in `some_paths!`
-                        Reduced cost: $c
-                        Generated path: $p_new
-                        `some_paths`: $(some_paths[state_pair])
-                        """))
-                        break
-                    end
-                end
+            if !isnothing(find_column(pool, p_new))
+                throw(ErrorException("""
+                Generated path already in the column pool!
+                Reduced cost: $c
+                Generated path: $p_new
+                """))
             end
 
-            count += 1
-            # 1: include in some_paths
-            push!(some_paths[state_pair], p_new)
-            # 2: add path cost
-            push!(
-                path_costs[state_pair], 
-                compute_path_cost(data, p_new)
-            )
-            # 3: add path service
-            for i in 1:data.n_customers
-                push!(path_service[(state_pair, i)], p_new.served[i])
-            end
-            # 4: create variable
-            z[(state_pair, count)] = @variable(model, lower_bound = 0)
+            # 1: add to the pool, with its cost
+            id = add_column!(pool, data, p_new, state_pair)
+            # 2: create variable
+            push!(z, @variable(model, lower_bound = 0))
             (state1, state2) = state_pair
-            # 5: modify constraints starting from depot, ending at depot
-            set_normalized_coefficient(model[:κ][state1[1]], z[state_pair,count], 1)
-            set_normalized_coefficient(model[:μ][state2[1]], z[state_pair,count], 1)
-            # 6: modify customer service constraints
+            # 3: modify constraints starting from depot, ending at depot
+            set_normalized_coefficient(model[:κ][state1[1]], z[id], 1)
+            set_normalized_coefficient(model[:μ][state2[1]], z[id], 1)
+            # 4: modify customer service constraints
             for l in data.N_customers
-                set_normalized_coefficient(model[:ν][l], z[state_pair, count], p_new.served[l])
+                set_normalized_coefficient(model[:ν][l], z[id], p_new.served[l])
             end
-            # 7: modify objective
-            set_objective_coefficient(model, z[state_pair, count], path_costs[state_pair][count])
-            # 8: add variable to violated SR3 constraints (if applicable)
+            # 5: modify objective
+            set_objective_coefficient(model, z[id], pool.columns[id].cost)
+            # 6: add variable to violated SR3 constraints (if applicable)
             for (SR3_key, SR3_con) in pairs(SR3_constraints)
                 val = check_path_in_SR3_constraint(p_new, SR3_key)
                 if val > 0
-                    set_normalized_coefficient(SR3_con, z[state_pair,count], val)
+                    set_normalized_coefficient(SR3_con, z[id], val)
                 end
             end
         end
@@ -342,22 +359,13 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     model::Model,
     CG_params::Dict{String, Any},
     printlist::Vector{String},
-    z::Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        VariableRef,
-    },
+    z::Vector{VariableRef},
+    pool::ColumnPool,
     SR3_constraints::Dict{
         NTuple{3, Int},
         ConstraintRef,
     },
     data::EVRPData,
-    artificial_paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
     ;
     verbose::Bool = true,
 )
@@ -380,10 +388,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     CGLP_results = Dict(
         "errored" => false,
         "objective" => objective_value(model),
-        "z" => Dict(
-            (key, p) => value.(z[(key, p)])
-            for (key, p) in keys(z)
-        ),
+        "z" => column_values(z, pool),
         "κ" => Dict(zip(data.N_depots, dual.(model[:κ]).data)),
         "μ" => Dict(zip(data.N_depots, dual.(model[:μ]).data)),
         "ν" => dual.(model[:ν]).data,
@@ -392,11 +397,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
             for S in keys(SR3_constraints)
         ),
     )
-    CGLP_results["artificial"] = any(
-        value.(z[(key, p)]) > 1e-3
-        for key in keys(artificial_paths)
-            for p in 1:length(artificial_paths[key])
-    )
+    CGLP_results["artificial"] = uses_artificial_columns(CGLP_results["z"], pool)
     push!(CG_params["objective"], CGLP_results["objective"])
     push!(CG_params["κ"], CGLP_results["κ"])
     push!(CG_params["μ"], CGLP_results["μ"])
@@ -538,13 +539,7 @@ end
 
 function path_formulation_column_generation!(
     model::Model,
-    z::Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        VariableRef,
-    },
+    z::Vector{VariableRef},
     SR3_constraints::Dict{
         NTuple{3, Int},
         ConstraintRef,
@@ -553,25 +548,7 @@ function path_formulation_column_generation!(
     graph::EVRPGraph,
     settings::ProblemSettings,
     options::CGOptions,
-    artificial_paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
-    some_paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
-    path_costs::Dict{
-        StatePair,
-        Vector{Int},
-    },
-    path_service::Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        Vector{Int},
-    },
+    pool::ColumnPool,
     printlist::Vector{String},
     ;
     ng_neighborhoods::BitMatrix,
@@ -585,7 +562,7 @@ function path_formulation_column_generation!(
     timed_out = false
 
     CG_params = Dict{String, Any}()
-    CG_params["number_of_paths"] = [sum(length(v) for v in values(some_paths))]
+    CG_params["number_of_paths"] = [n_active_columns(pool)]
     CG_params["objective"] = Float64[]
     CG_params["κ"] = Dict{Int, Float64}[]
     CG_params["μ"] = Dict{Int, Float64}[]
@@ -611,9 +588,9 @@ function path_formulation_column_generation!(
             CG_params,
             printlist,
             z,
+            pool,
             SR3_constraints,
             data,
-            artificial_paths,
             ;
             verbose = options.verbose,
         )
@@ -643,18 +620,13 @@ function path_formulation_column_generation!(
         mp_constraint_time = add_paths_to_path_model!(
             model,
             z,
-            some_paths, 
-            path_costs,
-            path_service,
+            pool,
             generated_paths,
             SR3_constraints,
             data, 
         )
 
-        push!(
-            CG_params["number_of_paths"], 
-            sum(length(v) for v in values(some_paths))
-        )
+        push!(CG_params["number_of_paths"], n_active_columns(pool))
         push!(
             CG_params["lp_relaxation_constraint_time_taken"],
             mp_constraint_time,
@@ -724,23 +696,14 @@ end
 
 function path_formulation_solve_integer_model!(
     model::Model,
-    z::Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        VariableRef,
-    },
-    artificial_paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
+    z::Vector{VariableRef},
+    pool::ColumnPool,
     printlist::Vector{String},
     ;
     verbose::Bool = true,
 )
-    for (key, p) in keys(z)
-        JuMP.set_integer(z[key, p])
+    for id in active_column_ids(pool)
+        JuMP.set_integer(z[id])
     end
 
     CGIP_solution_start_time = time()
@@ -761,21 +724,14 @@ function path_formulation_solve_integer_model!(
         CGIP_results = Dict(
             "errored" => false,
             "objective" => objective_value(model),
-            "z" => Dict(
-                (key, p) => value.(z[key, p])
-                for (key, p) in keys(z)
-            ),
+            "z" => column_values(z, pool),
             "time_taken" => round(CGIP_solution_end_time - CGIP_solution_start_time, digits = 3),
         )
-        CGIP_results["artificial"] = any(
-            value.(z[(key, p)]) > 1e-3
-            for key in keys(artificial_paths)
-                for p in 1:length(artificial_paths[key])
-        )
+        CGIP_results["artificial"] = uses_artificial_columns(CGIP_results["z"], pool)
     end
 
-    for (key, p) in keys(z)
-        JuMP.unset_integer(z[key, p])
+    for id in active_column_ids(pool)
+        JuMP.unset_integer(z[id])
     end
 
     return CGIP_results
@@ -827,72 +783,27 @@ end
 
 function delete_paths_with_found_cycles_from_model!(
     model::Model,
-    z::Dict{
-        Tuple{
-            StatePair, 
-            Int,
-        }, 
-        VariableRef,
-    },
-    some_paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
-    path_costs::Dict{
-        StatePair,
-        Vector{Int},
-    },
-    path_service::Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        Vector{Int},
-    },
+    z::Vector{VariableRef},
+    pool::ColumnPool,
     cycles_lookup::Dict{
         Int,
         Set{Int},
     },
     data::EVRPData,
 )
-    for state_pair in keys(some_paths)
-        delete_inds = Int[]
-        for (count, path) in enumerate(some_paths[state_pair])
-            # check if path needs to be removed
-            removed = false
-            for (node, changed_nodes) in pairs(cycles_lookup)
-                if path.served[node] ≤ 1
-                    continue
-                end
-                cycle = detect_cycle_in_path(path, node)
-                if !isempty(setdiff(intersect(cycle, changed_nodes), [node]))
-                    removed = true
-                    # println("""
-                    # Deleted path due to $node, $changed_nodes: 
-                    # $cycle; \t $(path.arcs)
-                    # """)
-                    break
-                end
+    for id in active_column_ids(pool)
+        path = pool.columns[id].path
+        # check if path needs to be removed
+        for (node, changed_nodes) in pairs(cycles_lookup)
+            if path.served[node] ≤ 1
+                continue
             end
-            if removed
-                push!(delete_inds, count)
+            cycle = detect_cycle_in_path(path, node)
+            if !isempty(setdiff(intersect(cycle, changed_nodes), [node]))
+                JuMP.delete(model, z[id])
+                pool.removed[id] = true
+                break
             end
-        end
-        # delete variables from model
-        orig_inds = 1:length(some_paths[state_pair])
-        for count in delete_inds
-            JuMP.delete(model, z[(state_pair, count)])
-            pop!(z, (state_pair, count))
-        end
-        # rename variable bindings in dictionary `z`
-        for (i, ind) in enumerate(sort(setdiff(orig_inds, delete_inds)))
-            z[(state_pair, i)] = pop!(z, (state_pair, ind))
-        end
-        # delete paths, their costs, and service info via `delete_inds`
-        deleteat!(some_paths[state_pair], delete_inds)
-        deleteat!(path_costs[state_pair], delete_inds)
-        for node in data.N_customers
-            deleteat!(path_service[(state_pair, node)], delete_inds)
         end
     end
 end
@@ -1016,17 +927,8 @@ end
 
 function add_SR3_constraints_to_path_model!(
     model::Model, 
-    z::Dict{
-        Tuple{
-            StatePair,
-            Int,
-        },
-        VariableRef,
-    },
-    some_paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
+    z::Vector{VariableRef},
+    pool::ColumnPool,
     SR3_constraints::Dict{
         NTuple{3, Int},
         ConstraintRef
@@ -1038,11 +940,8 @@ function add_SR3_constraints_to_path_model!(
         SR3_constraints[S] = @constraint(
             model,
             sum(
-                sum(
-                    floor(sum(p.served[collect(S)]) / 2) * z[state_pair, p_ind]
-                    for (p_ind, p) in enumerate(some_paths[state_pair])
-                )
-                for state_pair in keys(some_paths)
+                floor(sum(pool.columns[id].path.served[collect(S)]) / 2) * z[id]
+                for id in active_column_ids(pool)
             ) ≤ 1
         )
     end
@@ -1181,12 +1080,12 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         add_message!(printlist, message, verbose)
     end
 
-    artificial_paths = generate_artificial_paths(data)
-    some_paths = deepcopy(artificial_paths)
-    add_empty_paths!(some_paths, data)
-
-    path_costs = compute_path_costs(data, some_paths)
-    path_service = compute_path_service(data, some_paths)
+    initial_paths = generate_artificial_paths(data)
+    add_empty_paths!(initial_paths, data)
+    pool = ColumnPool()
+    for (state_pair, paths) in pairs(initial_paths), p in paths
+        add_column!(pool, data, p, state_pair)
+    end
 
     add_message!(
         printlist,
@@ -1200,7 +1099,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     )
 
     model, z = path_formulation_build_model(
-        data, some_paths, path_costs, path_service,
+        data, pool,
         ; 
         Env = Env,
     )
@@ -1236,8 +1135,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         (timed_out, CGLP_results, CG_params) = path_formulation_column_generation!(
             model, z, SR3_constraints,
             data, graph, settings, options,
-            artificial_paths,
-            some_paths, path_costs, path_service,
+            pool,
             printlist,
             ;
             ng_neighborhoods = ng_neighborhoods,
@@ -1261,13 +1159,13 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         iteration_params["CG_time_limit_reached"] = CG_params["time_limit_reached"]
         iteration_params["time_limit_reached"] = CG_params["time_limit_reached"]
         CGLP_results["paths"] = collect_path_solution_support(
-            CGLP_results, some_paths, data,
+            CGLP_results, pool, data,
         )
 
         CGIP_results = path_formulation_solve_integer_model!(
             model,
             z,
-            artificial_paths,
+            pool,
             printlist,
             ;
             verbose = verbose,
@@ -1285,7 +1183,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         iteration_params["CGIP_artificial"] = CGIP_results["artificial"]
         iteration_params["CG_LP_IP_gap"] = 1.0 - CGLP_results["objective"] / CGIP_results["objective"]
         CGIP_results["paths"] = collect_path_solution_support(
-            CGIP_results, some_paths, data, 
+            CGIP_results, pool, data, 
         )
         for message in [
             @sprintf("\n"),
@@ -1313,7 +1211,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             cycles_lookup = detect_cycles_in_path_solution([p for (val, p) in CGLP_results["paths"]])
             entries_changed = 0
             if length(cycles_lookup) > 0 
-                delete_paths_with_found_cycles_from_model!(model, z, some_paths, path_costs, path_service, cycles_lookup, data)
+                delete_paths_with_found_cycles_from_model!(model, z, pool, cycles_lookup, data)
                 entries_changed = modify_ng_neighborhoods_with_found_cycles!(ng_neighborhoods, cycles_lookup)
                 continue_flag = true
                 iteration_params["method"] = "use_adaptive_ngroute"
@@ -1354,7 +1252,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
                 append!(SR3_list, implemented_SR3_list)
                 # Add violated inequalities to master problem
                 add_SR3_constraints_to_path_model!(
-                    model, z, some_paths, 
+                    model, z, pool, 
                     SR3_constraints, implemented_SR3_list, 
                 )
                 iteration_params["method"] = "use_SR3_cuts"
@@ -1388,30 +1286,24 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         end
     end
 
+    (some_paths, z_dict) = state_pair_dicts(pool, z)
     return (
         CGLP_all_results, CGIP_all_results, CG_all_params, CG_all_ng_neighborhoods, all_params, printlist, 
-        some_paths, model, z, SR3_constraints
+        some_paths, model, z_dict, SR3_constraints
     )
 end
 
 
 function collect_path_solution_support(
     results, 
-    paths::Dict{
-        StatePair,
-        Vector{Path},
-    },
+    pool::ColumnPool,
     data::EVRPData,
     ;
 )
     results_paths = Tuple{Float64, Path}[]
-    for ((key, p), val) in pairs(results["z"])
-        if key in keys(paths)
-            if p <= length(paths[key])
-                if val > 1e-5
-                    push!(results_paths, (val, paths[key][p]))
-                end
-            end
+    for (id, val) in enumerate(results["z"])
+        if val > 1e-5
+            push!(results_paths, (val, pool.columns[id].path))
         end
     end
 
