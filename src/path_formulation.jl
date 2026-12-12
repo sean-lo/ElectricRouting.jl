@@ -1127,9 +1127,12 @@ end
     NodeResult
 
 Outcome of `solve_node!`:
-- `status`: `:optimal` if column generation converged; `:infeasible` if it
-  converged with an artificial column or an arc-set slack in the solution;
-  `:timed_out`; or `:errored` if the LP failed or column generation cycled;
+- `status`: 
+    - `:optimal` if column generation converged; 
+    - `:infeasible` if it converged with an artificial column or an arc-set 
+      slack in the solution;
+    - `:timed_out`; 
+    - or `:errored` if the LP failed or column generation cycled;
 - `objective`, `z` (values by column id) and `paths` (support, as
   `(value, path)`) of the last LP solved;
 - `elementary`: whether no path in `paths` visits a customer twice;

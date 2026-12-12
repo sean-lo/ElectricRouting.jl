@@ -18,6 +18,7 @@ include("subpath_stitching.jl")
 include("desaulniers_benchmark.jl")
 include("nafstad_benchmark.jl")
 include("feasibility.jl")
+include("branch_and_price.jl")
 include("arc_formulation.jl")
 
 # Core types
