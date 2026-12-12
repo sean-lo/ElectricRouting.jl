@@ -1597,6 +1597,33 @@ function cost_dominates(
     return l1.cost - l2.cost ≤ sum_over_set_bits(cuts.vals, (x, y) -> x & ~y, l1.cut_flabels, l2.cut_flabels)
 end
 
+"""
+    push_copy(v, x)
+
+A copy of `v` with `x` appended, allocated once at its final length (unlike
+`push!(copy(v), x)`, which reallocates to grow the copy).
+"""
+function push_copy(v::Vector{T}, x) where {T}
+    w = Vector{T}(undef, length(v) + 1)
+    copyto!(w, v)
+    w[end] = x
+    return w
+end
+
+"""
+    append_copy(v, w, start)
+
+A copy of `v` followed by `w[start:end]`, allocated once at its final length.
+"""
+function append_copy(v::Vector{T}, w::Vector, start::Int) where {T}
+    n = length(v)
+    m = length(w) - start + 1
+    u = Vector{T}(undef, n + m)
+    copyto!(u, 1, v, 1, n)
+    copyto!(u, n + 1, w, start, m)
+    return u
+end
+
 function bitvector_dominates(
     v1::BitVector,
     v2::BitVector,

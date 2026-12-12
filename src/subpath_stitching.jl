@@ -275,20 +275,22 @@ function compute_new_subpath(
     end
 
     # The extension is feasible: create the new subpath
-    new_subpath = copy(current_subpath)
-    new_subpath.time_end_earliest = time_end_earliest
-    new_subpath.time_taken = time_taken
-    new_subpath.time_start_latest = time_start_latest
-    new_subpath.P = P
-    new_subpath.Q = Q
-    new_subpath.charge_taken = charge_taken
-    new_subpath.load = load
-
-    # modified costs
-    new_subpath.cost += modified_costs[current_node, next_node]
-
-    # nodes
-    push!(new_subpath.nodes, next_node)
+    new_subpath = SubpathLabel(
+        cost = current_subpath.cost + modified_costs[current_node, next_node],
+        time_taken = time_taken,
+        time_end_earliest = time_end_earliest,
+        time_start_latest = time_start_latest,
+        P = P,
+        Q = Q,
+        charge_taken = charge_taken,
+        load = load,
+        nodes = push_copy(current_subpath.nodes, next_node),
+        ng_fset = copy(current_subpath.ng_fset),
+        ng_bset = copy(current_subpath.ng_bset),
+        ng_residue = copy(current_subpath.ng_residue),
+        cut_flabels = copy(current_subpath.cut_flabels),
+        cut_blabels = copy(current_subpath.cut_blabels),
+    )
 
     # Customer service
     update_subpath_ngroute!(new_subpath, next_node, ng_neighborhoods)
@@ -654,31 +656,29 @@ function compute_new_path(
         return (false, current_path)
     end
 
-    new_path = copy(current_path)
-
-    new_path.time_end_earliest = new_time_end_earliest
-    new_path.charge_end_max = new_charge_end_max
-    if settings.use_load
-        new_path.load = new_load
-    end
-
-    # modified costs
-    new_path.cost += s.cost
-
-
+    # Charging before s, except before the first subpath
     if length(current_path.subpath_label_vkeys) > 0
         amount_charged = charge_end_max_before_subpath - current_path.charge_end_max
-        push!(new_path.charging_amounts_max, amount_charged)
-        push!(new_path.charging_amounts, amount_charged)
-        # @debug "  Charging amounts so far: $(new_path.charging_amounts)"
-        # @debug "  Amount to be charged: $(amount_charged)"
+        charging_amounts_max = push_copy(current_path.charging_amounts_max, amount_charged)
+        charging_amounts = push_copy(current_path.charging_amounts, amount_charged)
+    else
+        charging_amounts_max = copy(current_path.charging_amounts_max)
+        charging_amounts = copy(current_path.charging_amounts)
     end
 
-    push!(new_path.subpath_label_vkeys, get_vkey(s))
-    new_path.nodes = vcat(new_path.nodes, s.nodes[2:end])
-
-    # Customer service
-    new_path.ng_fset = new_path_ng_fset
+    new_path = PPathLabel(
+        cost = current_path.cost + s.cost,
+        time_end_earliest = new_time_end_earliest,
+        charge_end_max = new_charge_end_max,
+        load = (settings.use_load ? new_load : current_path.load),
+        subpath_label_vkeys = push_copy(current_path.subpath_label_vkeys, get_vkey(s)),
+        charging_amounts_max = charging_amounts_max,
+        charging_amounts = charging_amounts,
+        nodes = append_copy(current_path.nodes, s.nodes, 2),
+        # Customer service
+        ng_fset = new_path_ng_fset,
+        cut_flabels = copy(current_path.cut_flabels),
+    )
 
     # Cuts
     update_cut_labels!(new_path, s, cuts)

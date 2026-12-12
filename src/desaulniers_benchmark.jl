@@ -269,20 +269,19 @@ function compute_new_bpath(
     end
 
     # The extension is feasible: create the new label
-    new_path = copy(current_path)
-    push!(new_path.nodes, next_node)
-    if next_node in data.N_charging
-        new_path.recharged += 1
-    end
-    push!(new_path.slacks, tc.slack)
-    push!(new_path.excesses, tc.excess)
-    new_path.time_mincharge = tc.time_mincharge
-    new_path.time_maxcharge = tc.time_maxcharge
-    new_path.time_maxrecharge = tc.time_maxrecharge
-    new_path.cost += modified_costs[current_node, next_node]
-    if settings.use_load
-        new_path.load += data.d[next_node]
-    end
+    new_path = BPathLabel(
+        cost = current_path.cost + modified_costs[current_node, next_node],
+        nodes = push_copy(current_path.nodes, next_node),
+        excesses = push_copy(current_path.excesses, tc.excess),
+        slacks = push_copy(current_path.slacks, tc.slack),
+        recharged = current_path.recharged + (next_node in data.N_charging ? 1 : 0),
+        time_mincharge = tc.time_mincharge,
+        time_maxcharge = tc.time_maxcharge,
+        time_maxrecharge = tc.time_maxrecharge,
+        load = current_path.load + (settings.use_load ? data.d[next_node] : 0),
+        ng_fset = copy(current_path.ng_fset),
+        cut_flabels = copy(current_path.cut_flabels),
+    )
     ngroute_update_fset!(new_path, next_node, ng_neighborhoods)
     update_cut_labels!(new_path, next_node, cuts)
 
