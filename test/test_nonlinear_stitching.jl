@@ -3,7 +3,7 @@
 
 using Test
 using ElectricRouting
-using ElectricRouting: PPathLabel, SubpathLabel, SUBPATH_VKEY_TYPE, compute_new_path, NoCuts
+using ElectricRouting: PPathLabel, SubpathLabel, compute_new_path, NoCuts
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 
@@ -26,35 +26,35 @@ next_node = first(data.N_depots)
 # Partial path ending at `current_node` at time 100 with charge y0 (on the slope-2 segment)
 y0 = data.B ÷ 8
 p = PPathLabel(
-    0.0,                            # cost
-    100,                            # time_end_earliest
-    y0,                             # charge_end_max
-    0,                              # load
-    SUBPATH_VKEY_TYPE[],            # subpath_label_vkeys
-    Int[],                          # charging_amounts_max
-    Int[],                          # charging_amounts
-    [first(data.N_depots), current_node],
-    falses(data.n_nodes),           # ng_fset
-    falses(0),                      # cut_flabels
+    cost = 0.0,
+    time_end_earliest = 100,
+    charge_end_max = y0,
+    load = 0,
+    subpaths = SubpathLabel[],
+    charging_amounts_max = Float64[],
+    charging_amounts = Float64[],
+    nodes = [first(data.N_depots), current_node],
+    ng_fset = falses(data.n_nodes),
+    cut_flabels = falses(0),
 )
 
 # Subpath needing y0 + 8 charge, whose latest waiting-free start is P = 110,
 # so the path can charge for τ = (P - 100)⁺ = 10 time units before it.
 s = SubpathLabel(
-    0.0,                            # cost
-    50,                             # time_taken
-    0,                              # time_end_earliest
-    data.T,                         # time_start_latest
-    110,                            # P
-    150,                            # Q
-    y0 + 8,                         # charge_taken
-    0,                              # load
-    [current_node, next_node],      # nodes
-    falses(data.n_nodes),           # ng_fset
-    falses(data.n_nodes),           # ng_bset
-    falses(data.n_nodes),           # ng_residue
-    falses(0),                      # cut_flabels
-    falses(0),                      # cut_blabels
+    cost = 0.0,
+    time_taken = 50,
+    time_end_earliest = 0,
+    time_start_latest = data.T,
+    P = 110,
+    Q = 150,
+    charge_taken = y0 + 8,
+    load = 0,
+    nodes = [current_node, next_node],
+    ng_fset = falses(data.n_nodes),
+    ng_bset = falses(data.n_nodes),
+    ng_residue = falses(data.n_nodes),
+    cut_flabels = falses(0),
+    cut_blabels = falses(0),
 )
 
 @testset "compute_new_path, nonlinear charging" begin
