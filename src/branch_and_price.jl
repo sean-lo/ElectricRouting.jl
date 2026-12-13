@@ -316,7 +316,8 @@ Outcome of `branch_and_price`:
   `gap` between them;
 - `n_nodes` (nodes solved), `n_open` (nodes left), `time_taken`;
 - `ng_neighborhoods` at the end;
-- `node_log`: one entry per node solved.
+- `node_log`: one entry per node solved; `improved_incumbent` says whether
+  the node lowered the upper bound.
 """
 struct BPResult
     status::Symbol
@@ -499,7 +500,8 @@ function branch_and_price(
 
     if bp_options.verbose
         @printf("%6s %6s %5s %10s %14s %14s %14s %8s %6s %6s %4s %4s %8s  %s\n",
-            "Node", "Parent", "Depth", "Status", "LP", "Upper bound", "Lower bound", "Gap",
+            "Node", "Parent", "Depth", "Status", 
+            "LP", "Upper bound", "Lower bound", "Gap",
             "Open", "CG it", "ng", "SR3", "Time (s)", "Branch")
     end
 
@@ -526,6 +528,7 @@ function branch_and_price(
 
         children = BPNode[]
         branched_on = ""
+        improved = false
         if result.status == :errored
             push!(open_nodes, node)
             status = :errored
@@ -547,7 +550,7 @@ function branch_and_price(
                 if isnothing(z_values) || isnothing(solution_from_values(z_values, rmp, data, settings))
                     error("Node $(node.id): integral routes used, station visits and arc flows, but no integral solution of the same value was found.")
                 end
-                update_incumbent!(z_values)
+                improved = update_incumbent!(z_values)
                 (cost, _) = solution_from_values(z_values, rmp, data, settings)
                 abs(cost - result.objective) ≤ 1e-6 * max(1.0, abs(cost)) || error(
                     "Node $(node.id): integral solution of cost $cost differs from the LP value $(result.objective)."
@@ -557,7 +560,7 @@ function branch_and_price(
                 if node.depth == 0 || n_nodes % bp_options.ip_heuristic_every == 0
                     cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
                     z_values = solve_integer_model_without!(rmp, cyclic; time_limit = remaining_time())
-                    isnothing(z_values) || update_incumbent!(z_values)
+                    isnothing(z_values) || (improved = update_incumbent!(z_values))
                 end
                 if !can_prune(result.objective, upper_bound)
                     cuts = Set(keys(rmp.SR3_constraints))
@@ -586,13 +589,15 @@ function branch_and_price(
             n_SR3_rounds = result.n_SR3_rounds, time_taken = result.time_taken,
             upper_bound = upper_bound, lower_bound = lower_bound,
             n_open = length(open_nodes), branched_on = branched_on,
+            improved_incumbent = improved,
         ))
         if bp_options.verbose
-            @printf("%6d %6d %5d %10s %14.2f %14.2f %14.2f %8s %6d %6d %4d %4d %8.2f  %s\n",
-                node.id, node.parent_id, node.depth, result.status, result.objective,
-                upper_bound, lower_bound, format_gap(relative_gap(upper_bound, lower_bound)),
-                length(open_nodes), result.n_CG_iterations, result.n_ngroute_expansions,
-                result.n_SR3_rounds, time() - start_time, branched_on)
+            @printf("%6d %6d %5d %10s %14.2f %14.2f %14.2f %8s %6d %6d %4d %4d %8.2f  %s%s\n",
+                node.id, node.parent_id, node.depth, result.status, 
+                result.objective, upper_bound, lower_bound, format_gap(relative_gap(upper_bound, lower_bound)),
+                length(open_nodes), 
+                result.n_CG_iterations, result.n_ngroute_expansions, result.n_SR3_rounds, 
+                time() - start_time, branched_on, improved ? " *" : "")
         end
         status == :optimal || break
     end
