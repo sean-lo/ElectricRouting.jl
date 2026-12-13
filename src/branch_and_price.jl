@@ -295,7 +295,9 @@ Options of `branch_and_price`:
   LP value by less than this fraction;
 - `ip_heuristic_every`: solve the master as an IP, over its elementary
   columns, at the root and every this many nodes;
-- `time_limit` (s) and `verbose`.
+- `time_limit` (s);
+- `verbose`: 0 prints nothing, 1 a row per node solved and a summary at the
+  end, 2 also a line per column generation phase of a node (`print_phase`).
 """
 Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
@@ -303,7 +305,7 @@ Base.@kwdef struct BPOptions
     SR3_tailing_off_tol::Float64 = 1e-4
     ip_heuristic_every::Int = 10
     time_limit::Float64 = Inf
-    verbose::Bool = true
+    verbose::Int = 1
 end
 
 """
@@ -355,6 +357,27 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
     @printf(io, "  %-15s %14d\n", "ng expansions", sum((e.n_ngroute_expansions for e in r.node_log); init = 0))
     @printf(io, "  %-15s %14d\n", "SR3 rounds", sum((e.n_SR3_rounds for e in r.node_log); init = 0))
     @printf(io, "  %-15s %14.2f\n", "Time (s)", r.time_taken)
+end
+
+"""
+    print_phase(node_id, phase, elapsed)
+
+Print the line of the branch-and-price log for a column generation phase of
+node `node_id`, `phase` as `solve_node!` passes it to `on_phase`: its LP
+value under LP, its iterations under CG it, the time since the start under
+Time, and what started it under Branch.
+"""
+function print_phase(node_id::Int, phase::NamedTuple, elapsed::Float64)
+    (label, detail) = if phase.phase == :ngroute
+        ("ng", "+$(phase.change) ng entries")
+    elseif phase.phase == :SR3
+        ("SR3", "+$(phase.change) SR3 cuts")
+    else
+        ("start", "")
+    end
+    @printf("%6d %6s %5s %10s %14.2f %16s %14s %8s %6s %6d %4s %4s %8.2f  %s\n",
+        node_id, "", "", label, phase.objective, "", "", "", "",
+        phase.n_CG_iterations, "", "", elapsed, detail)
 end
 
 """
@@ -455,7 +478,7 @@ function branch_and_price(
     SR3_tailing_off_tol::Float64 = 1e-4,
     ip_heuristic_every::Int = 10,
     time_limit::Float64 = Inf,
-    verbose::Bool = true,
+    verbose::Integer = 1,
 )
     start_time = time()
     settings = ProblemSettings(
@@ -514,7 +537,7 @@ function branch_and_price(
         return true
     end
 
-    if bp_options.verbose
+    if bp_options.verbose ≥ 1
         @printf("%6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %8s  %s\n",
             "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
@@ -539,6 +562,7 @@ function branch_and_price(
             SR3_tailing_off_tol = bp_options.SR3_tailing_off_tol,
             cutoff = isfinite(upper_bound) ? upper_bound - 1.0 + 1e-5 : Inf,
             time_limit = remaining_time(),
+            on_phase = bp_options.verbose ≥ 2 ? (phase -> print_phase(node.id, phase, time() - start_time)) : nothing,
         )
         n_nodes += 1
 
@@ -607,7 +631,7 @@ function branch_and_price(
             n_open = length(open_nodes), branched_on = branched_on,
             improved_incumbent = improved,
         ))
-        if bp_options.verbose
+        if bp_options.verbose ≥ 1
             @printf("%6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %8.2f  %s\n",
                 node.id, node.parent_id, node.depth, result.status, 
                 result.objective, upper_bound, improved ? " *" : "  ", lower_bound, 
@@ -629,7 +653,7 @@ function branch_and_price(
         n_nodes, length(open_nodes), time() - start_time,
         ng_neighborhoods, node_log,
     )
-    if bp_options.verbose
+    if bp_options.verbose ≥ 1
         println()
         show(stdout, MIME"text/plain"(), bp_result)
     end

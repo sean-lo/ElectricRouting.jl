@@ -1177,6 +1177,14 @@ Solve the LP relaxation of the master `rmp`, with routes restricted to
 4. otherwise add at most `options.max_SR3_cuts` violated SR3 cuts; stop if
    there are none, else go to 1.
 Return a `NodeResult`.
+
+If `on_phase` is a function, it is called after each run of column generation
+that converges, with a NamedTuple:
+- `phase`: why the run was made: `:start` (the first run), `:ngroute` (after
+  an ng-route expansion) or `:SR3` (after a round of SR3 cuts);
+- `change`: the ng-neighborhood entries added, or the SR3 cuts added (0 for
+  `:start`);
+- `n_CG_iterations` and `objective`: the iterations of the run and its LP value.
 """
 function solve_node!(
     rmp::RestrictedMaster,
@@ -1191,12 +1199,14 @@ function solve_node!(
     cutoff::Float64 = Inf,
     time_limit::Float64 = Inf,
     printlist::Vector{String} = String[],
+    on_phase::Union{Nothing, Function} = nothing,
 )
     start_time = time()
     n_CG_iterations = 0
     n_ngroute_expansions = 0
     n_SR3_rounds = 0
     objective_before_cuts = -Inf
+    (phase, change) = (:start, 0)
 
     result(status, objective, z, paths) = NodeResult(
         status, objective, z, paths,
@@ -1220,6 +1230,12 @@ function solve_node!(
         if timed_out
             return result(:timed_out, lp["objective"], lp["z"], lp_paths)
         end
+        if !isnothing(on_phase)
+            on_phase((
+                phase = phase, change = change,
+                n_CG_iterations = CG_params["counter"], objective = lp["objective"],
+            ))
+        end
         # Read before the master is modified below, which discards the solution
         if lp["artificial"] || uses_arc_set_slacks(rmp)
             return result(:infeasible, lp["objective"], lp["z"], lp_paths)
@@ -1231,6 +1247,7 @@ function solve_node!(
             )
             if found_cycles
                 n_ngroute_expansions += 1
+                (phase, change) = (:ngroute, entries_changed)
                 add_message!(printlist, "Expanded ng-route neighborhoods by $(entries_changed)\n", options.verbose)
                 continue
             end
@@ -1254,6 +1271,7 @@ function solve_node!(
         end
         add_SR3_constraints_to_path_model!(rmp, cuts)
         n_SR3_rounds += 1
+        (phase, change) = (:SR3, length(cuts))
         objective_before_cuts = objective
     end
 end
