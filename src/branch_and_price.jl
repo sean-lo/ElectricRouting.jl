@@ -334,6 +334,12 @@ end
 "Whether a node with LP value `lb` cannot improve on `ub`: route costs are integers."
 can_prune(lb::Float64, ub::Float64) = ceil(lb - 1e-6) ≥ ub - 1e-6
 
+"Relative gap between the bounds `ub` and `lb`: `Inf` until there is an upper bound."
+relative_gap(ub::Float64, lb::Float64) = isfinite(ub) ? (ub - lb) / ub : Inf
+
+"A relative gap as a percentage, or `-` if it is infinite."
+format_gap(gap::Float64) = isfinite(gap) ? @sprintf("%.2f%%", 100 * gap) : "-"
+
 """
     solution_from_values(z_values, rmp, data, settings)
 
@@ -492,8 +498,9 @@ function branch_and_price(
     end
 
     if bp_options.verbose
-        @printf("%6s %5s %10s %14s %14s %14s %6s %6s %4s %4s %8s  %s\n",
-            "Node", "Depth", "Status", "LP", "Upper bound", "Lower bound", "Open", "CG it", "ng", "SR3", "Time (s)", "Branch")
+        @printf("%6s %6s %5s %10s %14s %14s %14s %8s %6s %6s %4s %4s %8s  %s\n",
+            "Node", "Parent", "Depth", "Status", "LP", "Upper bound", "Lower bound", "Gap",
+            "Open", "CG it", "ng", "SR3", "Time (s)", "Branch")
     end
 
     while !isempty(open_nodes)
@@ -581,8 +588,9 @@ function branch_and_price(
             n_open = length(open_nodes), branched_on = branched_on,
         ))
         if bp_options.verbose
-            @printf("%6d %5d %10s %14.2f %14.2f %14.2f %6d %6d %4d %4d %8.2f  %s\n",
-                node.id, node.depth, result.status, result.objective, upper_bound, lower_bound,
+            @printf("%6d %6d %5d %10s %14.2f %14.2f %14.2f %8s %6d %6d %4d %4d %8.2f  %s\n",
+                node.id, node.parent_id, node.depth, result.status, result.objective,
+                upper_bound, lower_bound, format_gap(relative_gap(upper_bound, lower_bound)),
                 length(open_nodes), result.n_CG_iterations, result.n_ngroute_expansions,
                 result.n_SR3_rounds, time() - start_time, branched_on)
         end
@@ -593,7 +601,7 @@ function branch_and_price(
         status = :infeasible
     end
     lower_bound = minimum((n.lower_bound for n in open_nodes); init = upper_bound)
-    gap = isfinite(upper_bound) ? (upper_bound - lower_bound) / upper_bound : Inf
+    gap = relative_gap(upper_bound, lower_bound)
     return BPResult(
         status, incumbent, upper_bound, lower_bound, gap,
         n_nodes, length(open_nodes), time() - start_time,
