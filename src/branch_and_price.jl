@@ -341,6 +341,22 @@ relative_gap(ub::Float64, lb::Float64) = isfinite(ub) ? (ub - lb) / ub : Inf
 "A relative gap as a percentage, or `-` if it is infinite."
 format_gap(gap::Float64) = isfinite(gap) ? @sprintf("%.2f%%", 100 * gap) : "-"
 
+function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
+    println(io, "Branch-and-price: ", r.status)
+    @printf(io, "  %-15s %14.2f\n", "Upper bound", r.upper_bound)
+    @printf(io, "  %-15s %14.2f\n", "Lower bound", r.lower_bound)
+    @printf(io, "  %-15s %14s\n", "Gap", format_gap(r.gap))
+    if !isempty(r.node_log) && r.node_log[1].status == :optimal
+        root_LP = r.node_log[1].objective
+        @printf(io, "  %-15s %14.2f  (root gap %s)\n", "Root LP", root_LP, format_gap(relative_gap(r.upper_bound, root_LP)))
+    end
+    @printf(io, "  %-15s %14d  (%d open)\n", "Nodes solved", r.n_nodes, r.n_open)
+    @printf(io, "  %-15s %14d\n", "CG iterations", sum((e.n_CG_iterations for e in r.node_log); init = 0))
+    @printf(io, "  %-15s %14d\n", "ng expansions", sum((e.n_ngroute_expansions for e in r.node_log); init = 0))
+    @printf(io, "  %-15s %14d\n", "SR3 rounds", sum((e.n_SR3_rounds for e in r.node_log); init = 0))
+    @printf(io, "  %-15s %14.2f\n", "Time (s)", r.time_taken)
+end
+
 """
     solution_from_values(z_values, rmp, data, settings)
 
@@ -607,9 +623,14 @@ function branch_and_price(
     end
     lower_bound = minimum((n.lower_bound for n in open_nodes); init = upper_bound)
     gap = relative_gap(upper_bound, lower_bound)
-    return BPResult(
+    bp_result = BPResult(
         status, incumbent, upper_bound, lower_bound, gap,
         n_nodes, length(open_nodes), time() - start_time,
         ng_neighborhoods, node_log,
     )
+    if bp_options.verbose
+        println()
+        show(stdout, MIME"text/plain"(), bp_result)
+    end
+    return bp_result
 end
