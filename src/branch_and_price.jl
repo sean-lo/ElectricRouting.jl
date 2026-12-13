@@ -296,8 +296,12 @@ Options of `branch_and_price`:
 - `ip_heuristic_every`: solve the master as an IP, over its elementary
   columns, at the root and every this many nodes;
 - `time_limit` (s);
-- `verbose`: 0 prints nothing, 1 a row per node solved and a summary at the
-  end, 2 also a line per column generation phase of a node (`print_phase`).
+- `verbose`: 0 prints nothing; 1 a row per node solved and a summary at the
+  end; 2 also, when the output is a terminal, a status row for the node being
+  solved, rewritten in place after each column generation iteration; 3 also
+  a row per column generation phase of a node. Status and phase rows have
+  the columns of node rows (`format_row`), with the bounds, gap and open
+  nodes as they were when the node started.
 """
 Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
@@ -360,25 +364,41 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
 end
 
 """
-    print_phase(node_id, phase, elapsed)
+    format_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false)
 
-Print the line of the branch-and-price log for a column generation phase of
-node `node_id`, `phase` as `solve_node!` passes it to `on_phase`: its LP
-value under LP, its iterations under CG it, the time since the start under
-Time, and what started it under Branch.
+A row of the branch-and-price log, under the header that `branch_and_price`
+prints. `progress` gives the LP and the CG it, ng and SR3 columns through
+its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions` and
+`n_SR3_rounds`: a `NodeResult`, or what `solve_node!` passes to `on_phase`
+and `on_iteration`. `improved` puts a `*` after the upper bound; `note` goes
+under Branch.
 """
-function print_phase(node_id::Int, phase::NamedTuple, elapsed::Float64)
-    (label, detail) = if phase.phase == :ngroute
-        ("ng", "+$(phase.change) ng entries")
-    elseif phase.phase == :SR3
-        ("SR3", "+$(phase.change) SR3 cuts")
-    else
-        ("start", "")
-    end
-    @printf("%6d %6s %5s %10s %14.2f %16s %14s %8s %6s %6d %4s %4s %8.2f  %s\n",
-        node_id, "", "", label, phase.objective, "", "", "", "",
-        phase.n_CG_iterations, "", "", elapsed, detail)
+function format_row(
+    node::BPNode, status, progress, upper_bound::Float64, lower_bound::Float64,
+    n_open::Int, elapsed::Float64, note::AbstractString,
+    ;
+    improved::Bool = false,
+)
+    return @sprintf("%6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %8.2f  %s",
+        node.id, node.parent_id, node.depth, status,
+        progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
+        format_gap(relative_gap(upper_bound, lower_bound)),
+        n_open,
+        progress.n_CG_iterations, progress.n_ngroute_expansions, progress.n_SR3_rounds,
+        elapsed, note)
 end
+
+"Short name of a column generation phase of `solve_node!`, for the Status column."
+phase_label(phase::Symbol) = phase == :ngroute ? "ng" : phase == :SR3 ? "SR3" : "start"
+
+"What started a column generation phase of `solve_node!`, for the Branch column."
+phase_note(phase::NamedTuple) = (
+    phase.phase == :ngroute ? "+$(phase.change) ng entries" :
+    phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
+)
+
+"Clear the status line of the branch-and-price log."
+clear_status_line() = print("\r\e[2K")
 
 """
     solution_from_values(z_values, rmp, data, settings)
@@ -525,6 +545,9 @@ function branch_and_price(
     status = :optimal
     node_log = NamedTuple[]
     remaining_time() = bp_options.time_limit - (time() - start_time)
+    # The status line is rewritten in place, so it is shown only on a terminal
+    live = bp_options.verbose ≥ 2 && stdout isa Base.TTY
+    last_status_time = Ref(-Inf)
 
     # Make the solution with column values `z_values` the incumbent if it is valid and better
     function update_incumbent!(z_values)
@@ -555,6 +578,31 @@ function branch_and_price(
         can_prune(node.lower_bound, upper_bound) && continue
 
         g = activate_node!(rmp, node, graph, data)
+        # Bounds and open nodes when the node starts, for its status and phase rows
+        node_bounds = (
+            upper_bound,
+            min(node.lower_bound, minimum((n.lower_bound for n in open_nodes); init = Inf)),
+            length(open_nodes),
+        )
+        last_status_time[] = -Inf
+        function show_status(it)
+            time() - last_status_time[] < 0.2 && return
+            last_status_time[] = time()
+            row = format_row(
+                node, phase_label(it.phase), it, node_bounds..., time() - start_time,
+                "$(it.n_columns) columns (+$(it.n_new_columns))",
+            )
+            # Cut to the terminal width: a wrapped line cannot be rewritten in place
+            print("\r\e[2K", first(row, displaysize(stdout)[2] - 1))
+            flush(stdout)
+        end
+        function show_phase(phase)
+            live && clear_status_line()
+            println(format_row(
+                node, phase_label(phase.phase), phase, node_bounds..., time() - start_time,
+                phase_note(phase),
+            ))
+        end
         result = solve_node!(
             rmp, data, g, settings, options, ng_neighborhoods,
             ;
@@ -562,7 +610,8 @@ function branch_and_price(
             SR3_tailing_off_tol = bp_options.SR3_tailing_off_tol,
             cutoff = isfinite(upper_bound) ? upper_bound - 1.0 + 1e-5 : Inf,
             time_limit = remaining_time(),
-            on_phase = bp_options.verbose ≥ 2 ? (phase -> print_phase(node.id, phase, time() - start_time)) : nothing,
+            on_phase = bp_options.verbose ≥ 3 ? show_phase : nothing,
+            on_iteration = live ? show_status : nothing,
         )
         n_nodes += 1
 
@@ -632,13 +681,12 @@ function branch_and_price(
             improved_incumbent = improved,
         ))
         if bp_options.verbose ≥ 1
-            @printf("%6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %8.2f  %s\n",
-                node.id, node.parent_id, node.depth, result.status, 
-                result.objective, upper_bound, improved ? " *" : "  ", lower_bound, 
-                format_gap(relative_gap(upper_bound, lower_bound)),
-                length(open_nodes), 
-                result.n_CG_iterations, result.n_ngroute_expansions, result.n_SR3_rounds, 
-                time() - start_time, branched_on)
+            live && clear_status_line()
+            println(format_row(
+                node, result.status, result, upper_bound, lower_bound, length(open_nodes),
+                time() - start_time, branched_on;
+                improved = improved,
+            ))
         end
         status == :optimal || break
     end

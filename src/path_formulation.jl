@@ -671,6 +671,9 @@ function path_formulation_column_generation_find_nondominated_paths(
     return (false, generated_paths, generated_paths_count)
 end
 
+# `on_iteration`, if a function, is called after each iteration with
+# `(iteration, objective, n_columns, n_new_columns)`: the LP value of the
+# iteration, and the columns in the master after adding the new ones.
 function path_formulation_column_generation!(
     rmp::RestrictedMaster,
     data::EVRPData,
@@ -681,6 +684,7 @@ function path_formulation_column_generation!(
     ;
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
+    on_iteration::Union{Nothing, Function} = nothing,
 )
 
     start_time = time()
@@ -749,6 +753,12 @@ function path_formulation_column_generation!(
             CG_params["lp_relaxation_constraint_time_taken"],
             mp_constraint_time,
         )
+        if !isnothing(on_iteration)
+            on_iteration((
+                iteration = counter, objective = CG_params["objective"][counter],
+                n_columns = n_active_columns(rmp.pool), n_new_columns = generated_paths_count,
+            ))
+        end
         add_message!(
             printlist, 
             @sprintf(
@@ -1184,7 +1194,14 @@ that converges, with a NamedTuple:
   an ng-route expansion) or `:SR3` (after a round of SR3 cuts);
 - `change`: the ng-neighborhood entries added, or the SR3 cuts added (0 for
   `:start`);
-- `n_CG_iterations` and `objective`: the iterations of the run and its LP value.
+- `objective`: the LP value at the end of the run;
+- `n_CG_iterations`, `n_ngroute_expansions`, `n_SR3_rounds`: the node's
+  totals so far, as in `NodeResult`.
+
+If `on_iteration` is a function, it is called after each column generation
+iteration with the same fields, `objective` and `n_CG_iterations` being those
+of the iteration, and `n_columns` and `n_new_columns` (see
+`path_formulation_column_generation!`).
 """
 function solve_node!(
     rmp::RestrictedMaster,
@@ -1200,6 +1217,7 @@ function solve_node!(
     time_limit::Float64 = Inf,
     printlist::Vector{String} = String[],
     on_phase::Union{Nothing, Function} = nothing,
+    on_iteration::Union{Nothing, Function} = nothing,
 )
     start_time = time()
     n_CG_iterations = 0
@@ -1216,11 +1234,23 @@ function solve_node!(
     )
 
     while true
+        phase_info = (
+            phase = phase, change = change,
+            n_ngroute_expansions = n_ngroute_expansions, n_SR3_rounds = n_SR3_rounds,
+        )
+        n_CG_iterations_before = n_CG_iterations
+        report_iteration(it) = on_iteration((;
+            phase_info...,
+            objective = it.objective,
+            n_CG_iterations = n_CG_iterations_before + it.iteration,
+            n_columns = it.n_columns, n_new_columns = it.n_new_columns,
+        ))
         (timed_out, lp, CG_params) = path_formulation_column_generation!(
             rmp, data, graph, settings, options, printlist,
             ;
             ng_neighborhoods = ng_neighborhoods,
             time_limit = time_limit - (time() - start_time),
+            on_iteration = isnothing(on_iteration) ? nothing : report_iteration,
         )
         n_CG_iterations += CG_params["counter"]
         if lp["errored"] || CG_params["cycled"]
@@ -1231,10 +1261,7 @@ function solve_node!(
             return result(:timed_out, lp["objective"], lp["z"], lp_paths)
         end
         if !isnothing(on_phase)
-            on_phase((
-                phase = phase, change = change,
-                n_CG_iterations = CG_params["counter"], objective = lp["objective"],
-            ))
+            on_phase((; phase_info..., objective = lp["objective"], n_CG_iterations = n_CG_iterations))
         end
         # Read before the master is modified below, which discards the solution
         if lp["artificial"] || uses_arc_set_slacks(rmp)
