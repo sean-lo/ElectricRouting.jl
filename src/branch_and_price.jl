@@ -515,7 +515,7 @@ function branch_and_price(
     end
 
     if bp_options.verbose
-        @printf("%6s %6s %5s %10s %14s %14s %14s %8s %6s %6s %4s %4s %8s  %s\n",
+        @printf("%6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %8s  %s\n",
             "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
             "Open", "CG it", "ng", "SR3", "Time (s)", "Branch")
@@ -608,12 +608,13 @@ function branch_and_price(
             improved_incumbent = improved,
         ))
         if bp_options.verbose
-            @printf("%6d %6d %5d %10s %14.2f %14.2f %14.2f %8s %6d %6d %4d %4d %8.2f  %s%s\n",
+            @printf("%6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %8.2f  %s\n",
                 node.id, node.parent_id, node.depth, result.status, 
-                result.objective, upper_bound, lower_bound, format_gap(relative_gap(upper_bound, lower_bound)),
+                result.objective, upper_bound, improved ? " *" : "  ", lower_bound, 
+                format_gap(relative_gap(upper_bound, lower_bound)),
                 length(open_nodes), 
                 result.n_CG_iterations, result.n_ngroute_expansions, result.n_SR3_rounds, 
-                time() - start_time, branched_on, improved ? " *" : "")
+                time() - start_time, branched_on)
         end
         status == :optimal || break
     end
