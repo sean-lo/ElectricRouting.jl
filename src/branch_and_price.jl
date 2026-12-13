@@ -364,6 +364,56 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
 end
 
 """
+    print_run_details(data, graph, settings, options, bp_options; instance_name = "")
+
+Print, before the log of `branch_and_price`, the instance, the problem
+settings, the pricing options and the branch-and-price options of the run.
+"""
+function print_run_details(
+    data::EVRPData,
+    graph::EVRPGraph,
+    settings::ProblemSettings,
+    options::CGOptions,
+    bp_options::BPOptions,
+    ;
+    instance_name::String = "",
+)
+    line(label, value) = @printf("  %-30s %s\n", label, value)
+    println("Starting branch-and-price on the path formulation.")
+    println("Instance", isempty(instance_name) ? "" : ": $instance_name")
+    line("customers", data.n_customers)
+    line("depots", data.n_depots)
+    line("charging stations", data.n_charging)
+    line("vehicles", data.n_vehicles)
+    line("arcs", length(graph.A))
+    line("battery capacity", data.B)
+    line("load capacity", data.C)
+    line("time horizon", data.T)
+    println("Problem")
+    line("use load?", settings.use_load)
+    line("use time windows?", settings.use_time_windows)
+    line("charging", settings.charging_function isa LinearCharging ? "linear" : "nonlinear (piecewise linear concave)")
+    println("Pricing")
+    line("method", nameof(typeof(options.pricing_method)))
+    line("exploration", nameof(typeof(options.pricing_exploration_method)))
+    line("pruned graph", options.use_pruned_graph ? "outdegrees $(options.prune_graph_outdegree_sequence)" : "no")
+    line("ng-route neighborhood size", "$(customer_ngroute_neighborhood_size(data, options)) (customers), $(options.ngroute_neighborhood_charging_size) (charging), adaptive")
+    if options.use_SR3_cuts
+        line("SR3 cuts per round", "at most $(options.max_SR3_cuts)")
+        line("SR3 rounds", "at most $(bp_options.max_SR3_rounds_root) (root), $(bp_options.max_SR3_rounds_node) (other nodes)")
+        line("SR3 tailing-off tolerance", bp_options.SR3_tailing_off_tol)
+    else
+        line("SR3 cuts", "no")
+    end
+    println("Branch-and-price")
+    line("node selection", "best bound, ties to the deepest")
+    line("branching", "routes used, then station visits, then arc flows")
+    line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
+    line("time limit", isfinite(bp_options.time_limit) ? "$(bp_options.time_limit) s" : "none")
+    println()
+end
+
+"""
     format_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false)
 
 A row of the branch-and-price log, under the header that `branch_and_price`
@@ -472,7 +522,8 @@ branched on with `branching_candidate`.
 Keyword arguments: those of
 `path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts` for
 the problem and the pricing (adaptive ng-routes are always used), and the
-fields of `BPOptions`. Returns a `BPResult`.
+fields of `BPOptions`. `instance_name`, if given, is printed with the run
+details at the start of the log. Returns a `BPResult`.
 """
 function branch_and_price(
     data::EVRPData,
@@ -499,6 +550,7 @@ function branch_and_price(
     ip_heuristic_every::Int = 10,
     time_limit::Float64 = Inf,
     verbose::Integer = 1,
+    instance_name::String = "",
 )
     start_time = time()
     settings = ProblemSettings(
@@ -561,6 +613,7 @@ function branch_and_price(
     end
 
     if bp_options.verbose ≥ 1
+        print_run_details(data, graph, settings, options, bp_options; instance_name = instance_name)
         @printf("%6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %8s  %s\n",
             "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
