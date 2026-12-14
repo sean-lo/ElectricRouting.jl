@@ -392,13 +392,18 @@ struct BreadthFirst <: ExplorationMethod end
 
 Algorithm settings for column generation: pricing method and exploration
 order, heuristic pricing on pruned graphs, initial ng-route neighborhoods and
-their adaptive growth, subset-row cuts, logging and the iteration limit.
+their adaptive growth, 2-path cuts, subset-row cuts, logging and the
+iteration limit.
 
 `ngroute_neighborhood_size` is the number of customers in the ng-neighborhood
 of each customer (`nothing`: ⌈√(number of customers)⌉, set by
 `compute_ngroute_neighborhoods(data, options)`), and
 `ngroute_neighborhood_charging_size` the number of nearest customers in that
 of each charging station.
+
+2-path cuts (`use_two_path_cuts`) are separated on vertex sets of at most
+`max_two_path_set_size` customers and stations, adding at most
+`max_two_path_cuts` per round (see two_path_cuts.jl).
 """
 Base.@kwdef struct CGOptions
     pricing_method::PricingMethod = SubpathStitching()
@@ -408,6 +413,9 @@ Base.@kwdef struct CGOptions
     ngroute_neighborhood_size::Union{Int, Nothing} = nothing
     ngroute_neighborhood_charging_size::Int = 1
     use_adaptive_ngroute::Bool = true
+    use_two_path_cuts::Bool = false
+    max_two_path_set_size::Int = 10
+    max_two_path_cuts::Int = 20
     use_SR3_cuts::Bool = true
     max_SR3_cuts::Int = 5
     randomize_cuts::Bool = false

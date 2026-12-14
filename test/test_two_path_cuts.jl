@@ -1,17 +1,22 @@
 # Unit test for the separation of 2-path cuts (src/two_path_cuts.jl):
 # shortest travel times, the single-route test against brute force over the
 # orders of the customers, the enumeration of connected vertex sets against
-# brute force over all sets, and separation on a hand-built LP solution.
+# brute force over all sets, separation on a hand-built LP solution, and
+# 2-path cut rounds in `solve_node!` with every pricing method.
 # Run from the repo root: julia --project=. test/test_two_path_cuts.jl
 
 using Test
 using Random
 using Combinatorics: combinations, permutations
+using Gurobi
 using ElectricRouting
 using ElectricRouting: shortest_travel_times, single_route_feasible,
-    connected_vertex_sets, separate_two_path_cuts
+    connected_vertex_sets, separate_two_path_cuts,
+    ColumnPool, add_column!, generate_artificial_paths, add_empty_paths!,
+    path_formulation_build_model, solve_node!
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
+const GRB_ENV = Gurobi.Env()
 
 data = read_evrptw_instance(
     "016_08_small_01", 10, 1;
@@ -166,4 +171,59 @@ end
     @test Set(W for (_, W) in cuts) == Set([sort([c1, c2, s])])
     @test cuts[1][1] ≈ 0.5
     @test length(separate_two_path_cuts(station_paths, pair_data, settings; max_cuts = 0)) == 0
+end
+
+# On 016_08_small_02, every method proves this optimum with linear and with
+# nonlinear charging (test/test_branch_and_price.jl)
+const OPTIMUM = 190453.0
+node_data = read_evrptw_instance(
+    "016_08_small_02", 10, 1;
+    multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
+)
+node_graph = generate_graph_from_data(node_data)
+
+"Solve the root LP of `node_data` with `solve_node!` and record its phases."
+function solve_root(method, node_settings; kwargs...)
+    options = CGOptions(; pricing_method = method, ngroute_neighborhood_size = 5, verbose = false, kwargs...)
+    initial_paths = generate_artificial_paths(node_data)
+    add_empty_paths!(initial_paths, node_data)
+    pool = ColumnPool()
+    for (state_pair, paths) in pairs(initial_paths), p in paths
+        add_column!(pool, node_data, p, state_pair)
+    end
+    rmp = path_formulation_build_model(node_data, pool; Env = GRB_ENV)
+    phases = Symbol[]
+    result = solve_node!(
+        rmp, node_data, node_graph, node_settings, options,
+        compute_ngroute_neighborhoods(node_data, options);
+        on_phase = phase -> push!(phases, phase.phase),
+    )
+    return (result, phases, rmp)
+end
+
+@testset "2-path cuts in solve_node!, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
+    method in [SubpathStitching(), Monodirectional(), Bidirectional()],
+    nonlinear in [false, true]
+
+    node_settings = ProblemSettings(
+        use_load = true, use_time_windows = true,
+        charging_function = nonlinear ? montoya_charging_function(node_data.B) : LinearCharging(),
+    )
+    (no_cuts, _, _) = solve_root(method, node_settings; use_SR3_cuts = false)
+    (two_path, phases, rmp) = solve_root(method, node_settings; use_SR3_cuts = false, use_two_path_cuts = true)
+    @test no_cuts.status == two_path.status == :optimal
+    @test no_cuts.n_two_path_rounds == 0
+    @test two_path.n_two_path_rounds == count(==(:two_path), phases) > 0
+    @test length(rmp.two_path_cuts) > 0
+    # The cuts are valid: they raise the LP value, but not above the optimum
+    @test two_path.objective > no_cuts.objective + 1e-6
+    @test two_path.objective ≤ OPTIMUM + 1e-6
+    # The LP solution satisfies every cut
+    @test isempty(separate_two_path_cuts(two_path.paths, node_data, node_settings))
+
+    # With SR3 cuts too, 2-path cuts come first
+    (both, phases, _) = solve_root(method, node_settings; use_two_path_cuts = true)
+    @test both.status == :optimal
+    @test both.objective ≤ OPTIMUM + 1e-6
+    @test findfirst(==(:two_path), phases) < something(findfirst(==(:SR3), phases), length(phases) + 1)
 end

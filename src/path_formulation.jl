@@ -1210,6 +1210,29 @@ function separate_SR3_cuts(
 end
 
 """
+    separate_two_path_cuts(lp_paths, rmp, data, settings, options, printlist)
+
+The 2-path cuts violated by the LP solution with paths `lp_paths`, other
+than those in `rmp`, with the set size and number of cuts of `options`
+(see `separate_two_path_cuts` in two_path_cuts.jl).
+"""
+separate_two_path_cuts(
+    lp_paths::Vector{Tuple{Float64, Path}},
+    rmp::RestrictedMaster,
+    data::EVRPData,
+    settings::ProblemSettings,
+    options::CGOptions,
+    printlist::Vector{String},
+) = separate_two_path_cuts(
+    lp_paths, data, settings;
+    max_set_size = options.max_two_path_set_size,
+    max_cuts = options.max_two_path_cuts,
+    existing = keys(rmp.two_path_cuts),
+    printlist = printlist,
+    verbose = options.verbose,
+)
+
+"""
     NodeResult
 
 Outcome of `solve_node!`:
@@ -1222,8 +1245,8 @@ Outcome of `solve_node!`:
 - `objective`, `z` (values by column id) and `paths` (support, as
   `(value, path)`) of the last LP solved;
 - `elementary`: whether no path in `paths` visits a customer twice;
-- the number of column generation iterations, ng-route expansions and SR3
-  rounds, and the time taken.
+- the number of column generation iterations, ng-route expansions, 2-path
+  cut rounds and SR3 rounds, and the time taken.
 
 `objective`, `z`, `paths` and `elementary` are meaningful only if
 `status` is `:optimal` or `:infeasible`.
@@ -1236,6 +1259,7 @@ struct NodeResult
     elementary::Bool
     n_CG_iterations::Int
     n_ngroute_expansions::Int
+    n_two_path_rounds::Int
     n_SR3_rounds::Int
     time_taken::Float64
 end
@@ -1263,23 +1287,29 @@ Solve the LP relaxation of the master `rmp`, with routes restricted to
 1. run column generation to convergence;
 2. if `options.use_adaptive_ngroute` and a path of the LP solution has a
    cycle, grow `ng_neighborhoods` (deleting the cyclic columns) and go to 1;
-3. stop if the LP value is at least `cutoff`, if `options.use_SR3_cuts`
-   is false, if `max_SR3_rounds` rounds of cuts have been added, or if the
-   last round raised the LP value by less than `SR3_tailing_off_tol` times
-   its absolute value;
-4. otherwise add at most `options.max_SR3_cuts` violated SR3 cuts; stop if
+3. stop if the LP value is at least `cutoff`;
+4. if `options.use_two_path_cuts`, add at most `options.max_two_path_cuts`
+   violated 2-path cuts; if there are any, go to 1;
+5. stop if `options.use_SR3_cuts` is false, if `max_SR3_rounds` rounds of
+   SR3 cuts have been added, or if the LP value has risen by less than
+   `SR3_tailing_off_tol` times its absolute value since the last round
+   (including the rise from 2-path cuts added since);
+6. otherwise add at most `options.max_SR3_cuts` violated SR3 cuts; stop if
    there are none, else go to 1.
+2-path cuts are robust, so they are separated before SR3 cuts, without a
+limit on rounds: a cut added is never violated again. They stay in `rmp`.
 Return a `NodeResult`.
 
 If `on_phase` is a function, it is called after each run of column generation
 that converges, with a NamedTuple:
 - `phase`: why the run was made: `:start` (the first run), `:ngroute` (after
-  an ng-route expansion) or `:SR3` (after a round of SR3 cuts);
-- `change`: the ng-neighborhood entries added, or the SR3 cuts added (0 for
+  an ng-route expansion), `:two_path` (after a round of 2-path cuts) or
+  `:SR3` (after a round of SR3 cuts);
+- `change`: the ng-neighborhood entries added, or the cuts added (0 for
   `:start`);
 - `objective`: the LP value at the end of the run;
-- `n_CG_iterations`, `n_ngroute_expansions`, `n_SR3_rounds`: the node's
-  totals so far, as in `NodeResult`.
+- `n_CG_iterations`, `n_ngroute_expansions`, `n_two_path_rounds`,
+  `n_SR3_rounds`: the node's totals so far, as in `NodeResult`.
 
 If `on_iteration` is a function, it is called after each column generation
 iteration with the same fields, `objective` and `n_CG_iterations` being those
@@ -1305,6 +1335,7 @@ function solve_node!(
     start_time = time()
     n_CG_iterations = 0
     n_ngroute_expansions = 0
+    n_two_path_rounds = 0
     n_SR3_rounds = 0
     objective_before_cuts = -Inf
     (phase, change) = (:start, 0)
@@ -1312,14 +1343,15 @@ function solve_node!(
     result(status, objective, z, paths) = NodeResult(
         status, objective, z, paths,
         isempty(detect_cycles_in_path_solution([p for (_, p) in paths])),
-        n_CG_iterations, n_ngroute_expansions, n_SR3_rounds,
+        n_CG_iterations, n_ngroute_expansions, n_two_path_rounds, n_SR3_rounds,
         time() - start_time,
     )
 
     while true
         phase_info = (
             phase = phase, change = change,
-            n_ngroute_expansions = n_ngroute_expansions, n_SR3_rounds = n_SR3_rounds,
+            n_ngroute_expansions = n_ngroute_expansions,
+            n_two_path_rounds = n_two_path_rounds, n_SR3_rounds = n_SR3_rounds,
         )
         n_CG_iterations_before = n_CG_iterations
         report_iteration(it) = on_iteration((;
@@ -1364,9 +1396,22 @@ function solve_node!(
         end
 
         objective = lp["objective"]
+        if objective ≥ cutoff
+            return result(:optimal, objective, lp["z"], lp_paths)
+        end
+
+        if options.use_two_path_cuts
+            cuts = separate_two_path_cuts(lp_paths, rmp, data, settings, options, printlist)
+            if !isempty(cuts)
+                add_two_path_cuts!(rmp, cuts)
+                n_two_path_rounds += 1
+                (phase, change) = (:two_path, length(cuts))
+                continue
+            end
+        end
+
         if (
-            objective ≥ cutoff
-            || !options.use_SR3_cuts
+            !options.use_SR3_cuts
             || n_SR3_rounds ≥ max_SR3_rounds
             || (
                 n_SR3_rounds > 0
