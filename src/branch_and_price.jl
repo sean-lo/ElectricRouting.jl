@@ -116,24 +116,6 @@ end
 "Whether the path `p` uses an arc in `arcs`."
 uses_arcs(p::Path, arcs::Set{Tuple{Int, Int}}) = any(in(arcs), p.arcs)
 
-"""
-    arc_flows(paths)
-
-Flow on each arc in the LP solution with support `paths` (as `(value,
-path)`): the sum over paths of the value times the number of times the path
-uses the arc. Artificial paths are skipped.
-"""
-function arc_flows(paths::Vector{Tuple{Float64, Path}})
-    flows = Dict{Tuple{Int, Int}, Float64}()
-    for (val, p) in paths
-        p.artificial && continue
-        for a in p.arcs
-            flows[a] = get(flows, a, 0.0) + val
-        end
-    end
-    return flows
-end
-
 "Distance of `x` to the nearest integer."
 fractional_part(x::Float64) = abs(x - round(x))
 

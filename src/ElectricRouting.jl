@@ -13,6 +13,7 @@ module ElectricRouting
 include("utils.jl")
 include("nonlinear_charging.jl")
 include("read_evrptw_data.jl")
+include("two_path_cuts.jl")
 include("path_formulation.jl")
 include("subpath_stitching.jl")
 include("desaulniers_benchmark.jl")
