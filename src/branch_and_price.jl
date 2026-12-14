@@ -338,7 +338,7 @@ Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
     max_SR3_rounds_node::Int = 2
     SR3_tailing_off_tol::Float64 = 1e-4
-    ip_heuristic_every::Int = 10
+    ip_heuristic_every::Int = 1
     time_limit::Float64 = Inf
     verbose::Int = 1
 end
@@ -615,7 +615,7 @@ function branch_and_price(
     max_SR3_rounds_root::Int = 10,
     max_SR3_rounds_node::Int = 2,
     SR3_tailing_off_tol::Float64 = 1e-4,
-    ip_heuristic_every::Int = 10,
+    ip_heuristic_every::Int = 1,
     time_limit::Float64 = Inf,
     verbose::Integer = 1,
     instance_name::String = "",
