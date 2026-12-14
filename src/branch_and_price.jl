@@ -325,6 +325,12 @@ end
 "Whether a node with LP value `lb` cannot improve on `ub`: route costs are integers."
 can_prune(lb::Float64, ub::Float64) = ceil(lb - 1e-6) ≥ ub - 1e-6
 
+"""
+The value that a node's LP value, or a solution's cost, must stay below to
+improve on `ub`: route costs are integers.
+"""
+improvement_cutoff(ub::Float64) = isfinite(ub) ? ub - 1.0 + 1e-5 : Inf
+
 "Relative gap between the bounds `ub` and `lb`: `Inf` until there is an upper bound."
 relative_gap(ub::Float64, lb::Float64) = isfinite(ub) ? (ub - lb) / ub : Inf
 
@@ -478,17 +484,20 @@ function solution_from_values(
 end
 
 """
-    solve_integer_model_without!(rmp, ids; time_limit = Inf)
+    solve_integer_model_without!(rmp, ids; time_limit = Inf, cutoff = Inf)
 
 Solve the master as an IP with the columns `ids` excluded (upper bound 0),
-within `time_limit` seconds, then restore their bounds. Return the column
-values of the best solution found, which may be suboptimal if the time limit
-is reached, or `nothing` if none was found.
+within `time_limit` seconds, then restore their bounds. Solutions of cost
+`cutoff` or more are discarded (Gurobi's `Cutoff`), which lets Gurobi prune
+more and stop early. Return the column values of the best solution found,
+which may be suboptimal if the time limit is reached, or `nothing` if none
+was found.
 """
 function solve_integer_model_without!(
     rmp::RestrictedMaster,
     ids;
     time_limit::Float64 = Inf,
+    cutoff::Float64 = Inf,
 )
     changed = [id for id in ids if !has_upper_bound(rmp.z[id])]
     for id in changed
@@ -497,8 +506,13 @@ function solve_integer_model_without!(
     if isfinite(time_limit)
         @suppress set_time_limit_sec(rmp.model, max(time_limit, 1.0))
     end
+    default_cutoff = get_attribute(rmp.model, "Cutoff")
+    if isfinite(cutoff)
+        @suppress set_attribute(rmp.model, "Cutoff", cutoff)
+    end
     ip = path_formulation_solve_integer_model!(rmp, String[]; verbose = false)
     @suppress set_time_limit_sec(rmp.model, nothing)
+    @suppress set_attribute(rmp.model, "Cutoff", default_cutoff)
     for id in changed
         delete_upper_bound(rmp.z[id])
     end
@@ -665,7 +679,7 @@ function branch_and_price(
             ;
             max_SR3_rounds = node.depth == 0 ? bp_options.max_SR3_rounds_root : bp_options.max_SR3_rounds_node,
             SR3_tailing_off_tol = bp_options.SR3_tailing_off_tol,
-            cutoff = isfinite(upper_bound) ? upper_bound - 1.0 + 1e-5 : Inf,
+            cutoff = improvement_cutoff(upper_bound),
             time_limit = remaining_time(),
             on_phase = bp_options.verbose ≥ 3 ? show_phase : nothing,
             on_iteration = live ? show_status : nothing,
@@ -705,7 +719,11 @@ function branch_and_price(
             else
                 if node.depth == 0 || n_nodes % bp_options.ip_heuristic_every == 0
                     cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
-                    z_values = solve_integer_model_without!(rmp, cyclic; time_limit = remaining_time())
+                    z_values = solve_integer_model_without!(
+                        rmp, cyclic;
+                        time_limit = remaining_time(),
+                        cutoff = improvement_cutoff(upper_bound),
+                    )
                     isnothing(z_values) || (improved = update_incumbent!(z_values))
                 end
                 if !can_prune(result.objective, upper_bound)
