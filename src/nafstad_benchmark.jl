@@ -273,9 +273,11 @@ end
 """
     generate_npath_labels_all(data, graph, modified_costs, G, settings, ng_neighborhoods, cuts; ...)
 
-Monodirectional labeling from every depot. Returns `(timed_out, time taken,
-labels)` with `labels[start_depot][end_depot]` the nondominated labels of
-complete routes; the empty route at a depot has nodes `[depot, depot]`.
+Monodirectional labeling from every start depot (`start_depots`): the
+master fixes the routes from the other depots to 0. Returns `(timed_out,
+time taken, labels)` with `labels[start_depot][end_depot]` the nondominated
+labels of complete routes; the empty route at a depot has nodes
+`[depot, depot]`.
 """
 function generate_npath_labels_all(
     data::EVRPData,
@@ -299,7 +301,7 @@ function generate_npath_labels_all(
         }
     }()
 
-    for starting_node in data.N_depots
+    for starting_node in start_depots(data)
         (timed_out, all_path_labels[starting_node]) = generate_npath_labels_from_node(
             data, graph, modified_costs, G, starting_node,
             settings, ng_neighborhoods, cuts,
@@ -313,14 +315,14 @@ function generate_npath_labels_all(
     end
 
     # Keep only the labels at depots
-    for starting_node in data.N_depots
+    for starting_node in keys(all_path_labels)
         for end_node in setdiff(data.N_nodes, data.N_depots)
             pop!(all_path_labels[starting_node], end_node)
         end
     end
 
     # Empty depot-to-depot paths have two nodes
-    for depot in data.N_depots
+    for depot in keys(all_path_labels)
         for path in all_path_labels[depot][depot]
             if length(path.nodes) == 1
                 path.nodes = [depot, depot]
