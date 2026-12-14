@@ -278,7 +278,8 @@ Options of `branch_and_price`:
 - `SR3_tailing_off_tol`: stop adding cuts at a node when a round raises its
   LP value by less than this fraction;
 - `ip_heuristic_every`: solve the master as an IP, over its elementary
-  columns, at the root and every this many nodes;
+  columns, at the root, then at the first fractional node solved at least
+  this many nodes after the last time;
 - `time_limit` (s);
 - `verbose`: 0 prints nothing; 1 a row per node solved and a summary at the
   end; 2 also, when the output is a terminal, a status row for the node being
@@ -612,6 +613,7 @@ function branch_and_price(
     open_nodes = [BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), -Inf)]
     n_nodes = 0
     n_created = 1
+    last_ip_heuristic_node = 0  # value of `n_nodes` when the IP heuristic last ran
     status = :optimal
     node_log = NamedTuple[]
     remaining_time() = bp_options.time_limit - (time() - start_time)
@@ -717,7 +719,8 @@ function branch_and_price(
                 )
                 branched_on = "integral"
             else
-                if node.depth == 0 || n_nodes % bp_options.ip_heuristic_every == 0
+                if node.depth == 0 || n_nodes - last_ip_heuristic_node ≥ bp_options.ip_heuristic_every
+                    last_ip_heuristic_node = n_nodes
                     cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
                     z_values = solve_integer_model_without!(
                         rmp, cyclic;
