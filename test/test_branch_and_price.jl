@@ -3,8 +3,8 @@
 # root LP keeps a gap even with SR3 cuts (189471.5 with the default cut
 # rounds, 188200 without cuts), so the instance needs branching. Every
 # pricing method, with linear and nonlinear charging, must prove the same
-# optimum with a valid elementary solution, and a time limit must stop the
-# search with consistent bounds.
+# optimum with a valid elementary solution, with and without 2-path and SR3
+# cuts, and a time limit must stop the search with consistent bounds.
 # Run from the repo root: julia --project=. test/test_branch_and_price.jl
 
 using Test
@@ -36,12 +36,13 @@ function run_branch_and_price(; method, nonlinear = false, kwargs...)
     )
 end
 
-@testset "Optimum, $method, $(nonlinear ? "nonlinear" : "linear"), $(use_SR3_cuts ? "SR3" : "no SR3")" for
+@testset "Optimum, $method, $(nonlinear ? "nonlinear" : "linear"), $(use_two_path_cuts ? "2-path" : "no 2-path"), $(use_SR3_cuts ? "SR3" : "no SR3")" for
     method in ["subpath", "monodirectional", "bidirectional"],
     nonlinear in [false, true],
+    use_two_path_cuts in [false, true],
     use_SR3_cuts in [true, false]
 
-    r = run_branch_and_price(; method, nonlinear, use_SR3_cuts)
+    r = run_branch_and_price(; method, nonlinear, use_two_path_cuts, use_SR3_cuts)
     @test r.status == :optimal
     @test r.upper_bound ≈ OPTIMUM
     @test r.lower_bound ≈ OPTIMUM
@@ -50,6 +51,7 @@ end
     @test r.n_open == 0
     # The root needs branching: its LP is below the optimum.
     @test r.node_log[1].objective < OPTIMUM - 1.0
+    @test (sum(e.n_two_path_rounds for e in r.node_log) > 0) == use_two_path_cuts
     # The incumbent is a valid solution of that cost, with elementary routes.
     (valid, _, _) = check_solution_feasibility(r.paths, data; use_load = true, use_time_windows = true)
     @test valid

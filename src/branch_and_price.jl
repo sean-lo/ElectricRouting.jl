@@ -208,6 +208,7 @@ end
 Make the master `rmp` the master of `node`, whatever node it was before:
 - add and remove arc-set rows so that it has exactly `node`'s rows;
 - add and remove SR3 rows so that it has exactly `node.SR3_cuts`;
+- keep all its 2-path cut rows: they are valid at every node;
 - set an upper bound of 0 on the columns that use an arc removed at `node`,
   and remove it from the others. Artificial columns keep no bound.
 Return the graph of `node`.
@@ -250,8 +251,9 @@ end
     check_node_state(rmp, node, data)
 
 Whether the master `rmp` is the master of `node`, as `activate_node!` makes
-it: the same arc-set rows and SR3 rows, and an upper bound of 0 on exactly
-the non-artificial columns that use a removed arc.
+it: the same arc-set rows and SR3 rows (2-path cut rows are shared by all
+nodes), and an upper bound of 0 on exactly the non-artificial columns that
+use a removed arc.
 """
 function check_node_state(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
     (rows, removed_arcs) = node_constraints(node, data)
@@ -341,6 +343,7 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
     @printf(io, "  %-15s %14d  (%d open)\n", "Nodes solved", r.n_nodes, r.n_open)
     @printf(io, "  %-15s %14d\n", "CG iterations", sum((e.n_CG_iterations for e in r.node_log); init = 0))
     @printf(io, "  %-15s %14d\n", "ng expansions", sum((e.n_ngroute_expansions for e in r.node_log); init = 0))
+    @printf(io, "  %-15s %14d\n", "2-path rounds", sum((e.n_two_path_rounds for e in r.node_log); init = 0))
     @printf(io, "  %-15s %14d\n", "SR3 rounds", sum((e.n_SR3_rounds for e in r.node_log); init = 0))
     @printf(io, "  %-15s %14.2f\n", "Time (s)", r.time_taken)
 end
@@ -380,6 +383,11 @@ function print_run_details(
     line("exploration", nameof(typeof(options.pricing_exploration_method)))
     line("pruned graph", options.use_pruned_graph ? "outdegrees $(options.prune_graph_outdegree_sequence)" : "no")
     line("ng-route neighborhood size", "$(customer_ngroute_neighborhood_size(data, options)) (customers), $(options.ngroute_neighborhood_charging_size) (charging), adaptive")
+    if options.use_two_path_cuts
+        line("2-path cuts per round", "at most $(options.max_two_path_cuts), on sets of at most $(options.max_two_path_set_size) vertices")
+    else
+        line("2-path cuts", "no")
+    end
     if options.use_SR3_cuts
         line("SR3 cuts per round", "at most $(options.max_SR3_cuts)")
         line("SR3 rounds", "at most $(bp_options.max_SR3_rounds_root) (root), $(bp_options.max_SR3_rounds_node) (other nodes)")
@@ -399,11 +407,11 @@ end
     format_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false)
 
 A row of the branch-and-price log, under the header that `branch_and_price`
-prints. `progress` gives the LP and the CG it, ng and SR3 columns through
-its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions` and
-`n_SR3_rounds`: a `NodeResult`, or what `solve_node!` passes to `on_phase`
-and `on_iteration`. `improved` puts a `*` after the upper bound; `note` goes
-under Branch.
+prints. `progress` gives the LP and the CG it, ng, 2P and SR3 columns
+through its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions`,
+`n_two_path_rounds` and `n_SR3_rounds`: a `NodeResult`, or what
+`solve_node!` passes to `on_phase` and `on_iteration`. `improved` puts a
+`*` after the upper bound; `note` goes under Branch.
 """
 function format_row(
     node::BPNode, status, progress, upper_bound::Float64, lower_bound::Float64,
@@ -411,21 +419,27 @@ function format_row(
     ;
     improved::Bool = false,
 )
-    return @sprintf("%6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %8.2f  %s",
+    return @sprintf("%6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
         node.id, node.parent_id, node.depth, status,
         progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
         format_gap(relative_gap(upper_bound, lower_bound)),
         n_open,
-        progress.n_CG_iterations, progress.n_ngroute_expansions, progress.n_SR3_rounds,
+        progress.n_CG_iterations, progress.n_ngroute_expansions,
+        progress.n_two_path_rounds, progress.n_SR3_rounds,
         elapsed, note)
 end
 
 "Short name of a column generation phase of `solve_node!`, for the Status column."
-phase_label(phase::Symbol) = phase == :ngroute ? "ng" : phase == :SR3 ? "SR3" : "start"
+phase_label(phase::Symbol) = (
+    phase == :ngroute ? "ng" :
+    phase == :two_path ? "2P" :
+    phase == :SR3 ? "SR3" : "start"
+)
 
 "What started a column generation phase of `solve_node!`, for the Branch column."
 phase_note(phase::NamedTuple) = (
     phase.phase == :ngroute ? "+$(phase.change) ng entries" :
+    phase.phase == :two_path ? "+$(phase.change) 2-path cuts" :
     phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
 )
 
@@ -495,11 +509,12 @@ end
 
 Solve the EVRP exactly by branch-and-price on the path formulation. Each
 node solves its LP relaxation by column generation (`solve_node!`):
-ng-routes are tightened until the LP solution is elementary, then a capped
-number of SR3 cut rounds is added. The ng-neighborhoods are shared by all
-nodes and only grow; a node inherits its parent's SR3 cuts. Nodes are
-explored best-first (lowest bound, then deepest). A fractional node is
-branched on with `branching_candidate`.
+ng-routes are tightened until the LP solution is elementary, then 2-path
+cuts are added while any is violated (if `use_two_path_cuts`), then a capped
+number of SR3 cut rounds is added. The ng-neighborhoods and the 2-path cuts
+are shared by all nodes and only grow; a node inherits its parent's SR3
+cuts. Nodes are explored best-first (lowest bound, then deepest). A
+fractional node is branched on with `branching_candidate`.
 
 Keyword arguments: those of
 `path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts` for
@@ -523,6 +538,9 @@ function branch_and_price(
     ngroute_neighborhood_size::Union{Int, Nothing} = nothing,
     ngroute_neighborhood_charging_size::Int = 1,
     ng_neighborhoods::Union{BitMatrix, Nothing} = nothing,
+    use_two_path_cuts::Bool = false,
+    max_two_path_set_size::Int = 10,
+    max_two_path_cuts::Int = 20,
     use_SR3_cuts::Bool = true,
     max_SR3_cuts::Int = 5,
     randomize_cuts::Bool = false,
@@ -548,6 +566,9 @@ function branch_and_price(
         ngroute_neighborhood_size = ngroute_neighborhood_size,
         ngroute_neighborhood_charging_size = ngroute_neighborhood_charging_size,
         use_adaptive_ngroute = true,
+        use_two_path_cuts = use_two_path_cuts,
+        max_two_path_set_size = max_two_path_set_size,
+        max_two_path_cuts = max_two_path_cuts,
         use_SR3_cuts = use_SR3_cuts,
         max_SR3_cuts = max_SR3_cuts,
         randomize_cuts = randomize_cuts,
@@ -596,10 +617,10 @@ function branch_and_price(
 
     if bp_options.verbose ≥ 1
         print_run_details(data, graph, settings, options, bp_options; instance_name = instance_name)
-        @printf("%6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %8s  %s\n",
+        @printf("%6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
             "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
-            "Open", "CG it", "ng", "SR3", "Time (s)", "Branch")
+            "Open", "CG it", "ng", "2P", "SR3", "Time (s)", "Branch")
     end
 
     while !isempty(open_nodes)
@@ -710,6 +731,7 @@ function branch_and_price(
             status = result.status, objective = result.objective,
             n_CG_iterations = result.n_CG_iterations,
             n_ngroute_expansions = result.n_ngroute_expansions,
+            n_two_path_rounds = result.n_two_path_rounds,
             n_SR3_rounds = result.n_SR3_rounds, time_taken = result.time_taken,
             upper_bound = upper_bound, lower_bound = lower_bound,
             n_open = length(open_nodes), branched_on = branched_on,
