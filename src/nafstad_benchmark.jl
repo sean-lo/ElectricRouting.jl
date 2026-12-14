@@ -763,11 +763,12 @@ Bidirectional labeling for nonlinear charging, as Nafstad et al. (2025) but
 with backward labels computed as forward labels of the reversed instance
 (`reverse_data`, `reverse_graph`, transposed modified costs) under the
 reflected charging-time function (`reflect_charging_time`). Forward labels
-from each start depot are extended while their earliest time f(0) is at most
-the midpoint T/2, reversed labels from each end depot while their earliest
-reversed time is at most -T/2. They are joined by `merge_npath_labels`, and
-each route with negative reduced cost is rebuilt forward by `replay_npath`,
-which checks its feasibility and reduced cost.
+from each start depot (`start_depots`) are extended while their earliest
+time f(0) is at most the midpoint T/2, reversed labels from every depot (as
+`v_end` only bounds the routes ending at a depot from below) while their
+earliest reversed time is at most -T/2. They are joined by
+`merge_npath_labels`, and each route with negative reduced cost is rebuilt
+forward by `replay_npath`, which checks its feasibility and reduced cost.
 """
 function solve_pricing_problem(
     ::Bidirectional,
@@ -801,7 +802,7 @@ function solve_pricing_problem(
     fwd_labels = Dict{Int, Dict{Int, Vector{NPathLabel}}}()
     bwd_labels = Dict{Int, Dict{Int, Vector{NPathLabel}}}()
     timed_out = false
-    for depot in data.N_depots
+    for depot in start_depots(data)
         (timed_out, fwd_labels[depot]) = generate_npath_labels_from_node(
             data, graph, modified_costs, G, depot,
             settings, ng_neighborhoods, cuts,

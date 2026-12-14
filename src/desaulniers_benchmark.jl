@@ -821,12 +821,14 @@ end
 
 Bidirectional labeling of Desaulniers et al. (2016, Section 4.1.2) for
 partial recharges with linear charging. Forward labels from each start depot
-are extended while their earliest time is at most the midpoint T/2; backward
-labels are forward labels of the reversed instance (`reverse_data`,
-`reverse_graph`, transposed modified costs) from each end depot, extended
-while their earliest reversed time is at most -T/2. They are joined by
-`merge_bpath_labels`, and each route with negative reduced cost is rebuilt
-forward by `replay_bpath`, which checks its feasibility and reduced cost.
+(`start_depots`) are extended while their earliest time is at most the
+midpoint T/2; backward labels are forward labels of the reversed instance
+(`reverse_data`, `reverse_graph`, transposed modified costs) from every
+depot, as `v_end` only bounds the routes ending at a depot from below, and
+are extended while their earliest reversed time is at most -T/2. They are
+joined by `merge_bpath_labels`, and each route with negative reduced cost is
+rebuilt forward by `replay_bpath`, which checks its feasibility and reduced
+cost.
 """
 function solve_pricing_problem(
     ::Bidirectional,
@@ -858,7 +860,7 @@ function solve_pricing_problem(
     fwd_labels = Dict{Int, Dict{Int, Vector{BPathLabel}}}()
     bwd_labels = Dict{Int, Dict{Int, Vector{BPathLabel}}}()
     timed_out = false
-    for depot in data.N_depots
+    for depot in start_depots(data)
         (timed_out, fwd_labels[depot]) = generate_bpath_labels_from_node(
             data, graph, modified_costs, depot,
             settings, ng_neighborhoods, cuts,
