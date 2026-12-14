@@ -143,8 +143,9 @@ The restricted master problem:
 - the JuMP `model`, with rows `κ` (vehicles starting at each depot),
   `μ` (vehicles ending at each depot) and `ν` (customers covered);
 - the variable `z[id]` of each column of `pool`;
-- the SR3 rows by customer triple; and
-- the arc-set rows, each with its slack variable.
+- the SR3 rows by customer triple;
+- the arc-set rows, each with its slack variable; and
+- the 2-path cut rows by vertex set (sorted), each with its slack variable.
 """
 struct RestrictedMaster
     model::Model
@@ -152,13 +153,15 @@ struct RestrictedMaster
     pool::ColumnPool
     SR3_constraints::Dict{NTuple{3, Int}, ConstraintRef}
     arc_set_rows::Dict{ArcSetRow, Tuple{ConstraintRef, VariableRef}}
+    two_path_cuts::Dict{Vector{Int}, Tuple{ConstraintRef, VariableRef}}
 end
 
 """
     Duals
 
 Optimal duals of the restricted master: `κ` and `μ` by depot, `ν` by
-customer, `λ` by SR3 customer triple and `arc_set` by arc-set row.
+customer, `λ` by SR3 customer triple, `arc_set` by arc-set row and
+`two_path` by 2-path cut vertex set.
 """
 struct Duals
     κ::Dict{Int, Float64}
@@ -166,6 +169,7 @@ struct Duals
     ν::Vector{Float64}
     λ::Dict{NTuple{3, Int}, Float64}
     arc_set::Dict{ArcSetRow, Float64}
+    two_path::Dict{Vector{Int}, Float64}
 end
 
 function Duals(rmp::RestrictedMaster, data::EVRPData)
@@ -181,19 +185,29 @@ function Duals(rmp::RestrictedMaster, data::EVRPData)
             row => JuMP.dual(con)
             for (row, (con, _)) in pairs(rmp.arc_set_rows)
         ),
+        Dict{Vector{Int}, Float64}(
+            W => JuMP.dual(con)
+            for (W, (con, _)) in pairs(rmp.two_path_cuts)
+        ),
     )
 end
 
 """
     compute_arc_modified_costs(data, duals::Duals)
 
-Arc costs minus the duals of the rows that each arc enters or leaves, and
-minus the duals of the arc-set rows that contain it.
+Arc costs minus the duals of the rows that each arc enters or leaves,
+minus the duals of the arc-set rows that contain it, and minus the duals
+of the 2-path cuts whose vertex set it enters.
 """
 function compute_arc_modified_costs(data::EVRPData, duals::Duals)
     modified_costs = compute_arc_modified_costs(data, duals.κ, duals.μ, duals.ν)
     for (row, dual_val) in pairs(duals.arc_set), (i, j) in row.arcs
         modified_costs[i, j] -= dual_val
+    end
+    for (W, dual_val) in pairs(duals.two_path), j in W, i in data.N_nodes
+        if !(i in W)
+            modified_costs[i, j] -= dual_val
+        end
     end
     return modified_costs
 end
@@ -393,6 +407,7 @@ function path_formulation_build_model(
         model, z, pool,
         Dict{NTuple{3, Int}, ConstraintRef}(),
         Dict{ArcSetRow, Tuple{ConstraintRef, VariableRef}}(),
+        Dict{Vector{Int}, Tuple{ConstraintRef, VariableRef}}(),
     )
 end
 
@@ -438,6 +453,42 @@ function add_arc_set_row!(rmp::RestrictedMaster, row::ArcSetRow)
     rmp.arc_set_rows[row] = add_row_with_slack!(
         rmp, p -> arc_set_coefficient(row, p), row.sense, row.rhs,
     )
+    return
+end
+
+"""
+    two_path_coefficient(W, p)
+
+Coefficient of the path `p` in the 2-path cut on the vertex set `W`: the
+number of its arcs that enter `W` (0 for artificial paths).
+"""
+two_path_coefficient(W::Vector{Int}, p::Path) = (
+    p.artificial 
+    ? 0 
+    : count(
+        ((i, j),) -> j in W && !(i in W), 
+        p.arcs
+    )
+)
+
+"""
+    add_two_path_cuts!(rmp, cuts)
+
+Add to the master the 2-path cut `Σ_p (arcs of p entering W) z_p ≥ 2` for
+each `(violation, W)` in `cuts`, over its active columns, with a nonnegative
+slack variable at cost `ARC_SET_SLACK_COST`: the current columns need not
+satisfy a new cut.
+"""
+function add_two_path_cuts!(
+    rmp::RestrictedMaster,
+    cuts::Vector{Tuple{Float64, Vector{Int}}},
+)
+    for (_, W) in cuts
+        haskey(rmp.two_path_cuts, W) && throw(ArgumentError("2-path cut already in the master: $W"))
+        rmp.two_path_cuts[W] = add_row_with_slack!(
+            rmp, p -> two_path_coefficient(W, p), :ge, 2,
+        )
+    end
     return
 end
 
@@ -506,6 +557,13 @@ function add_paths_to_path_model!(
             # 7: add variable to arc-set rows (if applicable)
             for (row, (con, _)) in pairs(rmp.arc_set_rows)
                 val = arc_set_coefficient(row, p_new)
+                if val > 0
+                    set_normalized_coefficient(con, z[id], val)
+                end
+            end
+            # 8: add variable to 2-path cuts (if applicable)
+            for (W, (con, _)) in pairs(rmp.two_path_cuts)
+                val = two_path_coefficient(W, p_new)
                 if val > 0
                     set_normalized_coefficient(con, z[id], val)
                 end
@@ -1157,8 +1215,8 @@ end
 Outcome of `solve_node!`:
 - `status`: 
     - `:optimal` if column generation converged; 
-    - `:infeasible` if it converged with an artificial column or an arc-set 
-      slack in the solution;
+    - `:infeasible` if it converged with an artificial column, or the slack 
+      of an arc-set row or a 2-path cut, in the solution;
     - `:timed_out`; 
     - or `:errored` if the LP failed or column generation cycled;
 - `objective`, `z` (values by column id) and `paths` (support, as
@@ -1182,10 +1240,17 @@ struct NodeResult
     time_taken::Float64
 end
 
-"Whether an arc-set row of `rmp` uses its slack in the last LP solution."
-uses_arc_set_slacks(rmp::RestrictedMaster) = any(
+"""
+Whether an arc-set row or a 2-path cut of `rmp` uses its slack in the last
+LP solution. At convergence, this means that no combination of routes
+satisfies them: the rows are branching decisions or valid inequalities.
+"""
+uses_slacks(rmp::RestrictedMaster) = any(
     value(slack) > 1e-6
-    for (_, slack) in values(rmp.arc_set_rows)
+    for (_, slack) in Iterators.flatten((
+        values(rmp.arc_set_rows), 
+        values(rmp.two_path_cuts)
+    ))
 )
 
 """
@@ -1282,7 +1347,7 @@ function solve_node!(
             on_phase((; phase_info..., objective = lp["objective"], n_CG_iterations = n_CG_iterations))
         end
         # Read before the master is modified below, which discards the solution
-        if lp["artificial"] || uses_arc_set_slacks(rmp)
+        if lp["artificial"] || uses_slacks(rmp)
             return result(:infeasible, lp["objective"], lp["z"], lp_paths)
         end
 

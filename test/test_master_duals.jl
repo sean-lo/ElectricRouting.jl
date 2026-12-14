@@ -1,7 +1,7 @@
 # Unit test for the duals of the restricted master: with arc-set rows of both
-# senses and SR3 rows in the master, the reduced cost of a path rebuilt from
-# the modified arc costs (`compute_arc_modified_costs(data, duals)`) and the
-# SR3 duals must equal
+# senses, 2-path cut rows and SR3 rows in the master, the reduced cost of a
+# path rebuilt from the modified arc costs
+# (`compute_arc_modified_costs(data, duals)`) and the SR3 duals must equal
 #   - the reduced cost each pricing method reports for the paths it generates,
 #   - Gurobi's reduced cost of every column of the master.
 # This checks the coefficients and dual signs of every row type, and that the
@@ -17,6 +17,7 @@ using ElectricRouting: ColumnPool, add_column!, active_column_ids,
     path_formulation_column_generation!, path_formulation_column_generation_solve_linear_relaxation!,
     collect_path_solution_support, separate_SR3_cuts, add_SR3_constraints_to_path_model!,
     ArcSetRow, arc_set_coefficient, add_arc_set_row!, remove_arc_set_row!, remove_SR3_constraint!,
+    two_path_coefficient, add_two_path_cuts!,
     Duals, compute_arc_modified_costs, check_path_in_SR3_constraint
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
@@ -92,6 +93,19 @@ rows = [
 for row in rows
     add_arc_set_row!(rmp, row)
 end
+# 2-path rows that cut off the LP solution: on each pair of customers
+# visited one after the other by a route of the LP solution, if fewer than
+# two units of flow enter it. They need not be valid inequalities: only
+# their duals are checked.
+two_path_inflow(W) = sum(val * two_path_coefficient(W, p) for (val, p) in lp_paths)
+two_path_Ws = unique([
+    sort([i, j])
+    for (_, p) in lp_paths if !p.artificial
+    for (i, j) in p.arcs if i in data.N_customers && j in data.N_customers
+])
+filter!(W -> two_path_inflow(W) < 2 - 1e-6, two_path_Ws)
+@assert !isempty(two_path_Ws)
+add_two_path_cuts!(rmp, [(2 - two_path_inflow(W), W) for W in two_path_Ws])
 SR3_cuts = separate_SR3_cuts(lp_paths, data, options, String[])
 add_SR3_constraints_to_path_model!(rmp, SR3_cuts)
 
@@ -101,6 +115,21 @@ add_SR3_constraints_to_path_model!(rmp, SR3_cuts)
     @test ArcSetRow([(1, 2)], :ge, 1) != ArcSetRow([(1, 2)], :le, 1)
     @test_throws ArgumentError ArcSetRow([(1, 2)], :eq, 1)
     @test_throws ArgumentError add_arc_set_row!(rmp, rows[1])
+end
+
+@testset "2-path coefficient" begin
+    (d, s) = (first(data.N_depots), first(data.N_charging))
+    (c1, c2, c3) = data.N_customers[1:3]
+    path(nodes...) = Path(
+        subpaths = Subpath[], charging_arcs = ChargingArc[], served = zeros(Int, data.n_customers),
+        load = 0, arcs = [(nodes[k], nodes[k+1]) for k in 1:length(nodes)-1],
+    )
+    W = sort([c1, c2, s])
+    @test two_path_coefficient(W, path(d, c1, c2, d)) == 1
+    @test two_path_coefficient(W, path(d, c1, s, c2, d)) == 1
+    @test two_path_coefficient(W, path(d, c1, c3, c2, d)) == 2
+    @test two_path_coefficient(W, path(d, c3, d)) == 0
+    @test_throws ArgumentError add_two_path_cuts!(rmp, [(0.0, two_path_Ws[1])])
 end
 
 @testset "Pricing reduced costs, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
@@ -130,12 +159,18 @@ end
     duals = lp["duals"]
     @test all(abs(duals.arc_set[row]) > 1e-6 for row in rows)
     @test duals.arc_set[rows[1]] < 0 && duals.arc_set[rows[2]] > 0
+    @test all(duals.two_path[W] ≥ -1e-6 for W in two_path_Ws)
+    @test any(duals.two_path[W] > 1e-6 for W in two_path_Ws)
     modified_costs = compute_arc_modified_costs(data, duals)
     for id in active_column_ids(pool)
         p = pool.columns[id].path
         for row in rows
             (con, _) = rmp.arc_set_rows[row]
             @test normalized_coefficient(con, rmp.z[id]) == arc_set_coefficient(row, p)
+        end
+        for W in two_path_Ws
+            (con, _) = rmp.two_path_cuts[W]
+            @test normalized_coefficient(con, rmp.z[id]) == two_path_coefficient(W, p)
         end
         p.artificial && continue
         @test reduced_cost(rmp.z[id]) ≈ rebuilt_reduced_cost(p, modified_costs, duals) atol = 1e-4 rtol = 1e-9
@@ -150,8 +185,9 @@ end
         remove_SR3_constraint!(rmp, S)
     end
     @test isempty(rmp.arc_set_rows) && isempty(rmp.SR3_constraints)
+    # 2-path cuts are valid everywhere, so they are never removed
     @test num_constraints(rmp.model; count_variable_in_set_constraints = false) ==
-        2 * data.n_depots + data.n_customers
+        2 * data.n_depots + data.n_customers + length(rmp.two_path_cuts)
     lp = solve_lp!(rmp)
     @test isempty(lp["duals"].arc_set) && isempty(lp["duals"].λ)
 end
