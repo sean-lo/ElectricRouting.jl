@@ -2,7 +2,8 @@
 # shortest travel times, the single-route test against brute force over the
 # orders of the customers, the enumeration of connected vertex sets against
 # brute force over all sets, separation on a hand-built LP solution, and
-# 2-path cut rounds in `solve_node!` with every pricing method.
+# 2-path cut rounds in `solve_node!` and in the column generation driver
+# with every pricing method.
 # Run from the repo root: julia --project=. test/test_two_path_cuts.jl
 
 using Test
@@ -226,4 +227,30 @@ end
     @test both.status == :optimal
     @test both.objective ≤ OPTIMUM + 1e-6
     @test findfirst(==(:two_path), phases) < something(findfirst(==(:SR3), phases), length(phases) + 1)
+end
+
+@testset "2-path cuts in the column generation driver, $method" for
+    method in ["subpath", "monodirectional", "bidirectional"]
+
+    run(; kwargs...) = path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
+        node_data, node_graph;
+        Env = GRB_ENV, method = method,
+        use_time_windows = true, use_load = true,
+        ngroute_neighborhood_size = 5, verbose = false,
+        kwargs...,
+    )
+    (no_cuts_LP, _, _, _, no_cuts_params) = run(use_SR3_cuts = false)
+    (LP, IP, _, _, params) = run(use_SR3_cuts = false, use_two_path_cuts = true)
+    @test all(p["implemented_two_path_cuts_count"] == 0 for p in no_cuts_params)
+    rounds = [p for p in params if p["method"] == "use_two_path_cuts"]
+    @test !isempty(rounds)
+    @test all(p["implemented_two_path_cuts_count"] > 0 for p in rounds)
+    @test LP[end]["objective"] > no_cuts_LP[end]["objective"] + 1e-6
+    @test LP[end]["objective"] ≤ OPTIMUM + 1e-6 ≤ IP[end]["objective"] + 2e-6
+
+    # With SR3 cuts too, no SR3 round comes before the first 2-path round
+    (LP, _, _, _, params) = run(use_two_path_cuts = true)
+    methods = [p["method"] for p in params]
+    @test findfirst(==("use_two_path_cuts"), methods) < something(findfirst(==("use_SR3_cuts"), methods), length(methods) + 1)
+    @test LP[end]["objective"] ≤ OPTIMUM + 1e-6
 end

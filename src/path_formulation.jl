@@ -1461,6 +1461,9 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     ngroute_neighborhood_charging_size::Int = 1,
     ng_neighborhoods::Union{BitMatrix, Nothing} = nothing,
     use_adaptive_ngroute::Bool = true,
+    use_two_path_cuts::Bool = false,
+    max_two_path_set_size::Int = 10,
+    max_two_path_cuts::Int = 20,
     use_SR3_cuts::Bool = true,
     max_SR3_cuts::Int = 5, 
     randomize_cuts::Bool = false,
@@ -1482,6 +1485,9 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         ngroute_neighborhood_size = ngroute_neighborhood_size,
         ngroute_neighborhood_charging_size = ngroute_neighborhood_charging_size,
         use_adaptive_ngroute = use_adaptive_ngroute,
+        use_two_path_cuts = use_two_path_cuts,
+        max_two_path_set_size = max_two_path_set_size,
+        max_two_path_cuts = max_two_path_cuts,
         use_SR3_cuts = use_SR3_cuts,
         max_SR3_cuts = max_SR3_cuts,
         randomize_cuts = randomize_cuts,
@@ -1538,6 +1544,29 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             use_adaptive_ngroute
         )
     )
+    if use_two_path_cuts
+        push!(start_printlist,
+            @sprintf(
+                """
+                use_two_path_cuts?:             %s
+                    max_two_path_set_size:      %3d
+                    max_two_path_cuts:          %3d
+                """,
+                use_two_path_cuts,
+                max_two_path_set_size,
+                max_two_path_cuts,
+            )
+        )
+    else
+        push!(start_printlist,
+            @sprintf(
+                """
+                use_two_path_cuts?:             %s
+                """,
+                use_two_path_cuts,
+            )
+        )
+    end
     if use_SR3_cuts
         push!(start_printlist,
             @sprintf(
@@ -1610,6 +1639,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         iteration_params["ngroute_neighborhoods_expanded"] = 0
         iteration_params["ngroute_neighborhood_size"] = (data.n_customers + data.n_charging) * mean(ng_neighborhoods[data.N_customers, vcat(data.N_customers, data.N_charging)])
         iteration_params["cycles_lookup_length"] = 0
+        iteration_params["implemented_two_path_cuts_count"] = 0
         iteration_params["implemented_SR3_cuts_count"] = 0
         iteration_params["converged"] = false
         iteration_params["time_limit_reached"] = false
@@ -1700,9 +1730,30 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             add_message!(printlist, "\n", verbose)
         end
 
+        if CG_params["converged"] && !continue_flag && !converged && use_two_path_cuts
+            # if no path in solution was non-elementary,
+            # generate violated 2-path inequalities
+            implemented_two_path_list = separate_two_path_cuts(
+                CGLP_results["paths"], rmp, data, settings, options, printlist,
+            )
+
+            if length(implemented_two_path_list) != 0
+                # Add violated inequalities to master problem
+                add_two_path_cuts!(rmp, implemented_two_path_list)
+                iteration_params["method"] = "use_two_path_cuts"
+                iteration_params["implemented_two_path_cuts_count"] = length(implemented_two_path_list)
+                continue_flag = true
+                add_message!(printlist, "Imposed 2-path cuts:\t\t$(length(implemented_two_path_list))\n", verbose)
+                for (val, W) in implemented_two_path_list
+                    add_message!(printlist, "$W: $val\n", verbose)
+                end
+                add_message!(printlist, "\n", verbose)
+            end
+        end
+
         if CG_params["converged"] && !continue_flag && !converged && use_SR3_cuts
-            # if no path in solution was non-elementary, 
-            # generate violated SR3 inequalities
+            # if no path in solution was non-elementary and no 2-path
+            # inequality was violated, generate violated SR3 inequalities
             implemented_SR3_list = separate_SR3_cuts(
                 CGLP_results["paths"], data, options, printlist,
             )
