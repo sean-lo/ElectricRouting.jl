@@ -397,29 +397,47 @@ function path_formulation_build_model(
 end
 
 """
+    add_row_with_slack!(rmp, coefficient, sense, rhs)
+
+Add to the master the row `Σ_p coefficient(p) z_p ≥ rhs` (`sense == :ge`) or
+`≤ rhs` (`sense == :le`) over its active columns, with a nonnegative slack
+variable at cost `ARC_SET_SLACK_COST` that relaxes it. Return `(con, slack)`.
+"""
+function add_row_with_slack!(
+    rmp::RestrictedMaster,
+    coefficient::Function,
+    sense::Symbol,
+    rhs::Int,
+)
+    (; model, z, pool) = rmp
+    slack = @variable(model, lower_bound = 0)
+    set_objective_coefficient(model, slack, ARC_SET_SLACK_COST)
+    lhs = AffExpr(0.0)
+    for id in active_column_ids(pool)
+        val = coefficient(pool.columns[id].path)
+        if val > 0
+            add_to_expression!(lhs, val, z[id])
+        end
+    end
+    con = if sense == :ge
+        @constraint(model, lhs + slack ≥ rhs)
+    else
+        @constraint(model, lhs - slack ≤ rhs)
+    end
+    return (con, slack)
+end
+
+"""
     add_arc_set_row!(rmp, row)
 
 Add the arc-set row `row` to the master, over its active columns, with a
 nonnegative slack variable at cost `ARC_SET_SLACK_COST`.
 """
 function add_arc_set_row!(rmp::RestrictedMaster, row::ArcSetRow)
-    (; model, z, pool) = rmp
     haskey(rmp.arc_set_rows, row) && throw(ArgumentError("Arc-set row already in the master: $row"))
-    slack = @variable(model, lower_bound = 0)
-    set_objective_coefficient(model, slack, ARC_SET_SLACK_COST)
-    lhs = AffExpr(0.0)
-    for id in active_column_ids(pool)
-        val = arc_set_coefficient(row, pool.columns[id].path)
-        if val > 0
-            add_to_expression!(lhs, val, z[id])
-        end
-    end
-    con = if row.sense == :ge
-        @constraint(model, lhs + slack ≥ row.rhs)
-    else
-        @constraint(model, lhs - slack ≤ row.rhs)
-    end
-    rmp.arc_set_rows[row] = (con, slack)
+    rmp.arc_set_rows[row] = add_row_with_slack!(
+        rmp, p -> arc_set_coefficient(row, p), row.sense, row.rhs,
+    )
     return
 end
 
