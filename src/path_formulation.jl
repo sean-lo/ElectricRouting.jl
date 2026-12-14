@@ -912,12 +912,9 @@ function path_formulation_solve_integer_model!(
     CGIP_solution_start_time = time()
     @suppress optimize!(model)
     CGIP_solution_end_time = time()
-    if JuMP.termination_status(model) in [
-        JuMP.INFEASIBLE,
-        JuMP.INFEASIBLE_OR_UNBOUNDED,
-        JuMP.TIME_LIMIT,
-        JuMP.MEMORY_LIMIT,
-    ]
+    # A solve stopped early (e.g. at a time limit) still returns the best
+    # solution found, if any
+    if JuMP.primal_status(model) != JuMP.FEASIBLE_POINT
         CGIP_results = Dict(
             "errored" => true,
             "artificial" => false,

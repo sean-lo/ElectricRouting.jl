@@ -482,7 +482,8 @@ end
 
 Solve the master as an IP with the columns `ids` excluded (upper bound 0),
 within `time_limit` seconds, then restore their bounds. Return the column
-values, or `nothing` if the IP failed.
+values of the best solution found, which may be suboptimal if the time limit
+is reached, or `nothing` if none was found.
 """
 function solve_integer_model_without!(
     rmp::RestrictedMaster,
