@@ -330,7 +330,9 @@ Options of `branch_and_price`:
   solved, rewritten in place after each column generation iteration; 3 also
   a row per column generation phase of a node. Status and phase rows have
   the columns of node rows (`format_row`), with the bounds, gap and open
-  nodes as they were when the node started.
+  nodes as they were when the node started. A node row starts with `H` if
+  the IP heuristic ran at the node, and its Branch column then also gives
+  the heuristic's outcome and time.
 """
 Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
@@ -352,7 +354,8 @@ Outcome of `branch_and_price`:
 - `n_nodes` (nodes solved), `n_open` (nodes left), `time_taken`;
 - `ng_neighborhoods` at the end;
 - `node_log`: one entry per node solved; `improved_incumbent` says whether
-  the node lowered the upper bound.
+  the node lowered the upper bound, `ran_ip_heuristic` whether the IP
+  heuristic ran at the node.
 """
 struct BPResult
     status::Symbol
@@ -458,23 +461,25 @@ function print_run_details(
 end
 
 """
-    format_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false)
+    format_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false, heuristic = false)
 
 A row of the branch-and-price log, under the header that `branch_and_price`
 prints. `progress` gives the LP and the CG it, ng, 2P and SR3 columns
 through its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions`,
 `n_two_path_rounds` and `n_SR3_rounds`: a `NodeResult`, or what
-`solve_node!` passes to `on_phase` and `on_iteration`. `improved` puts a
-`*` after the upper bound; `note` goes under Branch.
+`solve_node!` passes to `on_phase` and `on_iteration`. `heuristic` puts an
+`H` at the start of the row, `improved` a `*` after the upper bound; `note`
+goes under Branch.
 """
 function format_row(
     node::BPNode, status, progress, upper_bound::Float64, lower_bound::Float64,
     n_open::Int, elapsed::Float64, note::AbstractString,
     ;
     improved::Bool = false,
+    heuristic::Bool = false,
 )
-    return @sprintf("%6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
-        node.id, node.parent_id, node.depth, status,
+    return @sprintf("%1s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
+        heuristic ? "H" : "", node.id, node.parent_id, node.depth, status,
         progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
         format_gap(relative_gap(upper_bound, lower_bound)),
         n_open,
@@ -681,8 +686,8 @@ function branch_and_price(
 
     if bp_options.verbose ≥ 1
         print_run_details(data, graph, settings, options, bp_options; instance_name = instance_name)
-        @printf("%6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
-            "Node", "Parent", "Depth", "Status", 
+        @printf("%1s %6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
+            "", "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
             "Open", "CG it", "ng", "2P", "SR3", "Time (s)", "Branch")
     end
@@ -738,6 +743,7 @@ function branch_and_price(
         children = BPNode[]
         branched_on = ""
         improved = false
+        heuristic_note = ""  # outcome of the IP heuristic, if it ran at this node
         if result.status == :errored
             push!(open_nodes, node)
             status = :errored
@@ -768,6 +774,7 @@ function branch_and_price(
             else
                 if node.depth == 0 || n_nodes - last_ip_heuristic_node ≥ bp_options.ip_heuristic_every
                     last_ip_heuristic_node = n_nodes
+                    heuristic_start = time()
                     cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
                     z_values = solve_integer_model_without!(
                         rmp, cyclic;
@@ -775,6 +782,11 @@ function branch_and_price(
                         cutoff = improvement_cutoff(upper_bound),
                     )
                     isnothing(z_values) || (improved = update_incumbent!(z_values))
+                    heuristic_note = (
+                        improved ?
+                        @sprintf("IP heuristic: %.2f (%.1f s)", upper_bound, time() - heuristic_start) :
+                        @sprintf("IP heuristic: no improvement (%.1f s)", time() - heuristic_start)
+                    )
                 end
                 if !can_prune(result.objective, upper_bound)
                     cuts = Set(keys(rmp.SR3_constraints))
@@ -804,14 +816,14 @@ function branch_and_price(
             n_SR3_rounds = result.n_SR3_rounds, time_taken = result.time_taken,
             upper_bound = upper_bound, lower_bound = lower_bound,
             n_open = length(open_nodes), branched_on = branched_on,
-            improved_incumbent = improved,
+            improved_incumbent = improved, ran_ip_heuristic = !isempty(heuristic_note),
         ))
         if bp_options.verbose ≥ 1
             live && clear_status_line()
             println(format_row(
                 node, result.status, result, upper_bound, lower_bound, length(open_nodes),
-                time() - start_time, branched_on;
-                improved = improved,
+                time() - start_time, join(filter(!isempty, [branched_on, heuristic_note]), " | ");
+                improved = improved, heuristic = !isempty(heuristic_note),
             ))
         end
         status == :optimal || break
