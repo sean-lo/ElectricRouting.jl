@@ -13,7 +13,7 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     path_formulation_build_model, path_formulation_column_generation!,
     path_formulation_column_generation_solve_linear_relaxation!, compute_arc_modified_costs,
     ArcSetRow, BranchingDecision, branching_constraints, branching_candidate, node_graph,
-    route_arcs, station_arcs, arc_flows, uses_arcs,
+    route_arcs, depot_out_arcs, depot_in_arcs, station_arcs, arc_flows, uses_arcs,
     BPNode, activate_node!, check_node_state, solve_node!, active_column_ids
 using JuMP: has_upper_bound
 
@@ -26,7 +26,7 @@ data = read_evrptw_instance(
 )
 graph = generate_graph_from_data(data)
 
-d = first(data.N_depots)
+(d, d2) = data.N_depots[1:2]
 s = first(data.N_charging)
 (c1, c2, c3) = data.N_customers[1:3]
 
@@ -69,6 +69,20 @@ end
     @test le == BranchingDecision(:routes_used, route_arcs(data), :le, 1)
     @test ge == BranchingDecision(:routes_used, route_arcs(data), :ge, 2)
 
+    # Integral routes, fractional routes from d and d2 (0.5 each): the first
+    (le, ge) = branching_candidate([
+        (0.5, route(d, c1, d)), (0.5, route(d2, c1, d)),
+    ], data)
+    @test le == BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :le, 0)
+    @test ge == BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :ge, 1)
+
+    # Integral routes and routes from each depot, fractional routes to d
+    (le, ge) = branching_candidate([
+        (0.5, route(d, c1, d)), (0.5, route(d, c1, d2)),
+    ], data)
+    @test le == BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :le, 0)
+    @test ge == BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :ge, 1)
+
     # Integral routes, fractional visits to station s (0.5)
     (le, ge) = branching_candidate([
         (0.5, route(d, c1, s, c2, d)), (0.5, route(d, c1, c2, d)),
@@ -97,6 +111,8 @@ end
     for decision in [
         BranchingDecision(:routes_used, route_arcs(data), :le, 1),
         BranchingDecision(:routes_used, route_arcs(data), :ge, 2),
+        BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :ge, 1),
+        BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :le, 2),
         BranchingDecision(:station_visits, station_arcs(s, data), :ge, 1),
         BranchingDecision(:arc_flow, [(s, d)], :ge, 1),
         BranchingDecision(:arc_flow, [(d, s)], :ge, 1),
@@ -110,6 +126,8 @@ end
 
     # Bounds ≤ 0 remove their arcs
     for decision in [
+        BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :le, 0),
+        BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :le, 0),
         BranchingDecision(:station_visits, station_arcs(s, data), :le, 0),
         BranchingDecision(:arc_flow, [(c1, c2)], :le, 0),
         BranchingDecision(:arc_flow, [(d, c1)], :le, 0),

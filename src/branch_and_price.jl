@@ -4,9 +4,10 @@
 # rows, column bounds, SR3 rows, and the graph it passes to `solve_node!`.
 #
 # Branching follows Desaulniers et al. (2016) and Nafstad et al. (2025), in
-# order: the number of routes used, the number of visits to each charging
-# station, and the flow on each arc. Within a level, the quantity whose
-# fractional part is closest to 0.5 is chosen.
+# order: the number of routes used, the number of routes leaving and entering
+# each depot (multi-depot instances only), the number of visits to each
+# charging station, and the flow on each arc. Within a level, the quantity
+# whose fractional part is closest to 0.5 is chosen.
 
 """
     BranchingDecision(level, arcs, sense, rhs)
@@ -14,8 +15,9 @@
 A branching constraint: the routes use the arcs in `arcs` at least
 (`sense == :ge`) or at most (`sense == :le`) `rhs` times in total. `level` is
 the branching level it comes from: `:routes_used` (the arcs out of depots),
-`:station_visits` (the arcs into one charging station) or `:arc_flow` (one
-arc).
+`:routes_from_depot` (the arcs out of one depot), `:routes_to_depot` (the
+arcs into one depot), `:station_visits` (the arcs into one charging station)
+or `:arc_flow` (one arc).
 """
 struct BranchingDecision
     level::Symbol
@@ -23,7 +25,7 @@ struct BranchingDecision
     sense::Symbol
     rhs::Int
     function BranchingDecision(level::Symbol, arcs, sense::Symbol, rhs::Int)
-        if !(level in (:routes_used, :station_visits, :arc_flow))
+        if !(level in (:routes_used, :routes_from_depot, :routes_to_depot, :station_visits, :arc_flow))
             throw(ArgumentError("Unknown branching level :$level"))
         end
         if !(sense in (:ge, :le))
@@ -52,6 +54,20 @@ route_arcs(data::EVRPData) = Set(
     for i in data.N_depots 
         for j in data.N_nodes 
             if j != i
+)
+
+"Arcs out of the depot `depot`, except the self-loop of empty routes: each nonempty route from `depot` uses exactly one."
+depot_out_arcs(depot::Int, data::EVRPData) = Set(
+    (depot, j)
+    for j in data.N_nodes
+        if j != depot
+)
+
+"Arcs into the depot `depot`, except the self-loop of empty routes: each nonempty route to `depot` uses exactly one."
+depot_in_arcs(depot::Int, data::EVRPData) = Set(
+    (i, depot)
+    for i in data.N_nodes
+        if i != depot
 )
 
 "Arcs into the charging station `station`."
@@ -123,10 +139,13 @@ fractional_part(x::Float64) = abs(x - round(x))
     branching_candidate(paths, data; tol = 1e-6)
 
 The branching decisions of the two children of a node whose LP solution has
-support `paths`, or `nothing` if the routes used, station visits and arc
-flows are all integral (within `tol`). The first level with a fractional
-quantity is used: the number of routes used, then the visits to each charging
-station, then the flow on each arc (self-loops of empty routes excluded).
+support `paths`, or `nothing` if the routes used, the routes from and to
+each depot, station visits and arc flows are all integral (within `tol`).
+The first level with a fractional quantity is used: the number of routes
+used, then the number of routes leaving and entering each depot (only with
+several depots: with one, both equal the routes used), then the visits to
+each charging station, then the flow on each arc (self-loops of empty routes
+excluded).
 Within it, the quantity `x` whose fractional part is closest to 0.5 gives
 the children `≤ floor(x)` and `≥ ceil(x)`.
 """
@@ -141,6 +160,10 @@ function branching_candidate(
 
     levels = [
         [(:routes_used, route_arcs(data))],
+        data.n_depots > 1 ? vcat(
+            [(:routes_from_depot, depot_out_arcs(d, data)) for d in data.N_depots],
+            [(:routes_to_depot, depot_in_arcs(d, data)) for d in data.N_depots],
+        ) : Tuple{Symbol, Set{Tuple{Int, Int}}}[],
         [(:station_visits, station_arcs(s, data)) for s in data.N_charging],
         [(:arc_flow, Set([a])) for a in sort(collect(keys(flows))) if a[1] != a[2]],
     ]
@@ -404,7 +427,10 @@ function print_run_details(
     end
     println("Branch-and-price")
     line("node selection", "best bound, ties to the deepest")
-    line("branching", "routes used, then station visits, then arc flows")
+    line("branching", data.n_depots > 1 ?
+        "routes used, then routes from and to each depot, then station visits, then arc flows" :
+        "routes used, then station visits, then arc flows"
+    )
     line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
     line("time limit", isfinite(bp_options.time_limit) ? "$(bp_options.time_limit) s" : "none")
     println()
