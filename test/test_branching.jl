@@ -106,6 +106,14 @@ end
     @test isnothing(branching_candidate([(1.0 - 1e-8, route(d, c1, d))], data))
 end
 
+@testset "Branching decision printout" begin
+    @test repr(BranchingDecision(:routes_used, route_arcs(data), :le, 1)) == "routes_used ≤ 1"
+    @test repr(BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :ge, 1)) == "routes_from_depot $d ≥ 1"
+    @test repr(BranchingDecision(:routes_to_depot, depot_in_arcs(d2, data), :le, 0)) == "routes_to_depot $d2 ≤ 0"
+    @test repr(BranchingDecision(:station_visits, station_arcs(s, data), :le, 0)) == "station_visits $s ≤ 0"
+    @test repr(BranchingDecision(:arc_flow, [(c1, c2)], :ge, 1)) == "arc_flow ($c1, $c2) ≥ 1"
+end
+
 @testset "Branching constraints" begin
     # Rows
     for decision in [

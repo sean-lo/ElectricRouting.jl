@@ -40,8 +40,29 @@ Base.:(==)(d1::BranchingDecision, d2::BranchingDecision) = (
 )
 Base.hash(d::BranchingDecision, h::UInt) = hash((d.level, d.arcs, d.sense, d.rhs), h)
 
+"""
+    decision_node(d::BranchingDecision)
+
+The node that the decision `d` is about: the charging station of
+`:station_visits`, the depot of `:routes_from_depot` and `:routes_to_depot`.
+`nothing` for the other levels.
+"""
+function decision_node(d::BranchingDecision)
+    if d.level in (:station_visits, :routes_to_depot)
+        return only(unique(j for (_, j) in d.arcs))
+    elseif d.level == :routes_from_depot
+        return only(unique(i for (i, _) in d.arcs))
+    end
+    return nothing
+end
+
 function Base.show(io::IO, d::BranchingDecision)
-    print(io, d.level, length(d.arcs) == 1 ? " $(only(d.arcs))" : "", d.sense == :ge ? " ≥ " : " ≤ ", d.rhs)
+    node = decision_node(d)
+    target = (
+        !isnothing(node) ? " $node" :
+        length(d.arcs) == 1 ? " $(only(d.arcs))" : ""
+    )
+    print(io, d.level, target, d.sense == :ge ? " ≥ " : " ≤ ", d.rhs)
 end
 
 # Arc sets are taken over all node pairs, not the arcs of a graph, so that a
