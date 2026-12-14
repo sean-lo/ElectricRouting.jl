@@ -256,6 +256,15 @@ function EVRPData(
 end
 
 """
+    start_depots(data::EVRPData)
+
+The depots where at least one vehicle starts (`v_start > 0`). The master
+fixes the routes from any other depot to 0, so only these depots start
+routes in pricing.
+"""
+start_depots(data::EVRPData) = [d for d in data.N_depots if get(data.v_start, d, 0) > 0]
+
+"""
     relax_time_windows(data::EVRPData)
 
 A copy of `data` in which every node has the time window [0, T], as used when

@@ -89,7 +89,7 @@ function single_route_feasible(
         return false
     end
     window(j) = settings.use_time_windows ? (data.α[j], min(data.β[j], data.T)) : (0, data.T)
-    start_depots = [o for o in data.N_depots if get(data.v_start, o, 0) > 0]
+    depots = start_depots(data)
 
     # earliest[S + 1, k]: the subset S (as bits) has been served, the last
     # customer being K[k]
@@ -98,7 +98,7 @@ function single_route_feasible(
     earliest = fill(Inf, full + 1, n)
     for k in 1:n
         (α, β) = window(K[k])
-        arrival = max(minimum(τ[o, K[k]] for o in start_depots), α)
+        arrival = max(minimum(τ[o, K[k]] for o in depots), α)
         if arrival ≤ β
             earliest[(1 << (k - 1)) + 1, k] = arrival
         end
