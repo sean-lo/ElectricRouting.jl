@@ -398,6 +398,18 @@ function generate_subpath_labels_from_node(
 
 end
 
+"""
+    generate_subpath_labels_all(data, graph, modified_costs, settings, ng_neighborhoods, cuts; ...)
+
+Subpath labeling from the start depots (`start_depots`) and from every
+charging station that a subpath reaches, as `(timed_out, time taken,
+labels)` with `labels[start_node][end_node]` the nondominated subpaths. The
+start nodes are processed in a first-in-first-out queue, starting with the
+start depots. After a node is processed, every station with a subpath from
+that node joins the queue, unless it has been queued before. Path labels
+reach a station only along a subpath, and are not extended at depots, so
+the subpaths from other nodes are never used.
+"""
 function generate_subpath_labels_all(
     data::EVRPData,
     graph::EVRPGraph,
@@ -419,8 +431,10 @@ function generate_subpath_labels_all(
             Vector{SubpathLabel},
         },
     }()
-    # Threads.@threads for starting_node in data.N_depots_charging
-    for starting_node in data.N_depots_charging
+    queue = start_depots(data)
+    queued = Set(queue)
+    while !isempty(queue)
+        starting_node = popfirst!(queue)
         (timed_out, all_subpath_labels[starting_node]) = generate_subpath_labels_from_node(
             data,
             graph,
@@ -435,6 +449,12 @@ function generate_subpath_labels_all(
         )
         if timed_out
             return (true, time() - start_time, all_subpath_labels)
+        end
+        for station in data.N_charging
+            if !(station in queued) && !isempty(all_subpath_labels[starting_node][station])
+                push!(queue, station)
+                push!(queued, station)
+            end
         end
     end
 
@@ -786,8 +806,8 @@ function generate_path_labels_all(
             Vector{PPathLabel},
         },
     }()
-    # Threads.@threads for starting_node in data.N_depots
-    for starting_node in data.N_depots
+    # Threads.@threads for starting_node in start_depots(data)
+    for starting_node in start_depots(data)
         (timed_out, all_path_labels[starting_node]) = generate_path_labels_from_node(
             data,
             graph,
@@ -804,7 +824,7 @@ function generate_path_labels_all(
         end
     end
 
-    for starting_node in data.N_depots, end_node in data.N_charging
+    for starting_node in keys(all_path_labels), end_node in data.N_charging
         pop!(all_path_labels[starting_node], end_node)
     end
 
