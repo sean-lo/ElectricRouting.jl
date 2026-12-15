@@ -193,38 +193,75 @@ uses_arcs(p::Path, arcs::Set{Tuple{Int, Int}}) = any(in(arcs), p.arcs)
 fractional_part(x::Float64) = abs(x - round(x))
 
 """
-    branching_candidate(paths, data; tol = 1e-6)
+Branching levels of `branching_candidate`, in order:
+- `:routes_used`: the number of routes used;
+- `:routes_depot`: the number of routes leaving and entering each depot
+  (skipped with one depot, where both equal the routes used);
+- `:station_visits`: the visits to each charging station;
+- `:arc_flow`: the flow on each arc (self-loops of empty routes excluded).
+"""
+const BRANCHING_LEVELS = (:routes_used, :routes_depot, :station_visits, :arc_flow)
+
+"""
+Default branching levels: station visits, then arc flows. Levels that cap the
+number of routes are left out: their `≤` child can need near-capacity routes,
+e.g. `routes_used ≤ L` with L the load bound (`min_routes`). Until the master
+has such routes, the row's slack is in the solution, the duals scale with its
+cost `ARC_SET_SLACK_COST`, and pricing must search the long routes that
+collect enough customer duals to pay for it, which can stall the labeling.
+"""
+const DEFAULT_BRANCHING_LEVELS = [:station_visits, :arc_flow]
+
+"Branching levels of Desaulniers et al. (2016) and Nafstad et al. (2025)."
+const DESAULNIERS_BRANCHING_LEVELS = [:routes_used, :routes_depot, :station_visits, :arc_flow]
+
+"""
+Check that `levels` are distinct branching levels (`BRANCHING_LEVELS`) that
+include `:arc_flow`: integral arc flows make every other level integral, so
+branching ends.
+"""
+function check_branching_levels(levels::Vector{Symbol})
+    for level in levels
+        level in BRANCHING_LEVELS || throw(ArgumentError("Unknown branching level :$level: expected one of $(BRANCHING_LEVELS)"))
+    end
+    allunique(levels) || throw(ArgumentError("Repeated branching level in $levels"))
+    :arc_flow in levels || throw(ArgumentError("Branching levels $levels must include :arc_flow"))
+    return
+end
+
+"""
+    branching_candidate(paths, data; levels = DEFAULT_BRANCHING_LEVELS, tol = 1e-6)
 
 The branching decisions of the two children of a node whose LP solution has
-support `paths`, or `nothing` if the routes used, the routes from and to
-each depot, station visits and arc flows are all integral (within `tol`).
-The first level with a fractional quantity is used: the number of routes
-used, then the number of routes leaving and entering each depot (only with
-several depots: with one, both equal the routes used), then the visits to
-each charging station, then the flow on each arc (self-loops of empty routes
-excluded).
-Within it, the quantity `x` whose fractional part is closest to 0.5 gives
-the children `≤ floor(x)` and `≥ ceil(x)`.
+support `paths`, or `nothing` if the quantities of all `levels` are integral
+(within `tol`). The first level in `levels` with a fractional quantity is
+used (see `BRANCHING_LEVELS`). Within it, the quantity `x` whose fractional
+part is closest to 0.5 gives the children `≤ floor(x)` and `≥ ceil(x)`.
 """
 function branching_candidate(
     paths::Vector{Tuple{Float64, Path}},
     data::EVRPData,
     ;
+    levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS,
     tol::Float64 = 1e-6,
 )
+    check_branching_levels(levels)
     flows = arc_flows(paths)
     flow(arcs) = sum((get(flows, a, 0.0) for a in arcs); init = 0.0)
 
-    levels = [
-        [(:routes_used, route_arcs(data))],
-        data.n_depots > 1 ? vcat(
-            [(:routes_from_depot, depot_out_arcs(d, data)) for d in data.N_depots],
-            [(:routes_to_depot, depot_in_arcs(d, data)) for d in data.N_depots],
-        ) : Tuple{Symbol, Set{Tuple{Int, Int}}}[],
-        [(:station_visits, station_arcs(s, data)) for s in data.N_charging],
-        [(:arc_flow, Set([a])) for a in sort(collect(keys(flows))) if a[1] != a[2]],
-    ]
-    for candidates in levels
+    function level_candidates(level::Symbol)
+        level == :routes_used && return [(:routes_used, route_arcs(data))]
+        level == :routes_depot && return (
+            data.n_depots > 1 ? vcat(
+                [(:routes_from_depot, depot_out_arcs(d, data)) for d in data.N_depots],
+                [(:routes_to_depot, depot_in_arcs(d, data)) for d in data.N_depots],
+            ) : Tuple{Symbol, Set{Tuple{Int, Int}}}[]
+        )
+        level == :station_visits && return [(:station_visits, station_arcs(s, data)) for s in data.N_charging]
+        return [(:arc_flow, Set([a])) for a in sort(collect(keys(flows))) if a[1] != a[2]]
+    end
+
+    for candidates in level_candidates.(levels)
         best = nothing
         best_fractional_part = tol
         for (level, arcs) in candidates

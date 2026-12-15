@@ -13,6 +13,7 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     path_formulation_build_model, path_formulation_column_generation!,
     path_formulation_column_generation_solve_linear_relaxation!, compute_arc_modified_costs,
     ArcSetRow, BranchingDecision, branching_constraints, branching_candidate, node_graph,
+    DESAULNIERS_BRANCHING_LEVELS,
     route_arcs, depot_out_arcs, depot_in_arcs, station_arcs, arc_flows, uses_arcs,
     BPNode, activate_node!, check_node_state, solve_node!, active_column_ids,
     max_route_load, min_routes
@@ -62,34 +63,47 @@ end
 end
 
 @testset "Branching candidate" begin
+    # Levels of Desaulniers et al. (2016): route counts first
+    levels = DESAULNIERS_BRANCHING_LEVELS
+
     # Fractional number of routes (1.5)
-    (le, ge) = branching_candidate([
+    fractional_routes = [
         (0.5, route(d, c1, d)), (0.5, route(d, c1, c2, d)), (0.5, route(d, c2, d)),
         (1.0, route(d, d)),
-    ], data)
+    ]
+    (le, ge) = branching_candidate(fractional_routes, data; levels = levels)
     @test le == BranchingDecision(:routes_used, route_arcs(data), :le, 1)
     @test ge == BranchingDecision(:routes_used, route_arcs(data), :ge, 2)
+    # By default, route counts are not branched on: an arc with flow 0.5
+    # ((d, c1) and (c2, d) have flow 1)
+    (le, ge) = branching_candidate(fractional_routes, data)
+    @test le.level == :arc_flow && ge.level == :arc_flow
+    @test only(le.arcs) in [(c1, d), (c1, c2), (d, c2)]
+    @test (le.rhs, ge.rhs) == (0, 1)
 
     # Integral routes, fractional routes from d and d2 (0.5 each): the first
     (le, ge) = branching_candidate([
         (0.5, route(d, c1, d)), (0.5, route(d2, c1, d)),
-    ], data)
+    ], data; levels = levels)
     @test le == BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :le, 0)
     @test ge == BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :ge, 1)
 
     # Integral routes and routes from each depot, fractional routes to d
     (le, ge) = branching_candidate([
         (0.5, route(d, c1, d)), (0.5, route(d, c1, d2)),
-    ], data)
+    ], data; levels = levels)
     @test le == BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :le, 0)
     @test ge == BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :ge, 1)
 
-    # Integral routes, fractional visits to station s (0.5)
-    (le, ge) = branching_candidate([
-        (0.5, route(d, c1, s, c2, d)), (0.5, route(d, c1, c2, d)),
-    ], data)
-    @test le == BranchingDecision(:station_visits, station_arcs(s, data), :le, 0)
-    @test ge == BranchingDecision(:station_visits, station_arcs(s, data), :ge, 1)
+    # Integral routes, fractional visits to station s (0.5): the same with
+    # both sets of levels
+    for kwargs in ((; levels = levels), (;))
+        (le, ge) = branching_candidate([
+            (0.5, route(d, c1, s, c2, d)), (0.5, route(d, c1, c2, d)),
+        ], data; kwargs...)
+        @test le == BranchingDecision(:station_visits, station_arcs(s, data), :le, 0)
+        @test ge == BranchingDecision(:station_visits, station_arcs(s, data), :ge, 1)
+    end
 
     # Integral routes and station visits, fractional arc flows: the most
     # fractional arc, (c1, c2) with flow 0.4, not those with flow 0.6
@@ -105,6 +119,11 @@ end
     ], data))
     # Fractional only within the tolerance: no branching
     @test isnothing(branching_candidate([(1.0 - 1e-8, route(d, c1, d))], data))
+
+    # Levels must be known, distinct, and include :arc_flow
+    @test_throws ArgumentError branching_candidate(fractional_routes, data; levels = [:routes, :arc_flow])
+    @test_throws ArgumentError branching_candidate(fractional_routes, data; levels = [:arc_flow, :arc_flow])
+    @test_throws ArgumentError branching_candidate(fractional_routes, data; levels = [:routes_used, :station_visits])
 end
 
 @testset "Load bound on routes" begin
@@ -259,7 +278,8 @@ end
     @test root_result.status == :optimal && root_result.elementary
     root_cuts = Set(keys(rmp.SR3_constraints))
     @test !isempty(root_cuts)
-    (le, ge) = branching_candidate(root_result.paths, data)
+    (le, ge) = branching_candidate(root_result.paths, data; levels = DESAULNIERS_BRANCHING_LEVELS)
+    @test le.level == :routes_used
     left = BPNode(2, 1, 1, [le], root_cuts, root_result.objective)
     right = BPNode(3, 1, 1, [ge], root_cuts, root_result.objective)
 
