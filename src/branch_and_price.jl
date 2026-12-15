@@ -328,11 +328,12 @@ Options of `branch_and_price`:
 - `verbose`: 0 prints nothing; 1 a row per node solved and a summary at the
   end; 2 also, when the output is a terminal, a status row for the node being
   solved, rewritten in place after each column generation iteration; 3 also
-  a row per column generation phase of a node. Status and phase rows have
-  the columns of node rows (`format_row`), with the bounds, gap and open
-  nodes as they were when the node started. A node row starts with `H` if
-  the IP heuristic ran at the node, and its Branch column then also gives
-  the heuristic's outcome and time.
+  a row per column generation phase of a node; 4 also a row per column
+  generation iteration, in place of the status row. Status, phase and
+  iteration rows have the columns of node rows (`format_row`), with the
+  bounds, gap and open nodes as they were when the node started. A node row
+  starts with `H` if the IP heuristic ran at the node, and its Branch column
+  then also gives the heuristic's outcome and time.
 """
 Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
@@ -669,8 +670,9 @@ function branch_and_price(
     status = :optimal
     node_log = NamedTuple[]
     remaining_time() = bp_options.time_limit - (time() - start_time)
-    # The status line is rewritten in place, so it is shown only on a terminal
-    live = bp_options.verbose ≥ 2 && stdout isa Base.TTY
+    # The status line is rewritten in place, so it is shown only on a terminal,
+    # and not with a row per iteration
+    live = 2 ≤ bp_options.verbose ≤ 3 && stdout isa Base.TTY
     last_status_time = Ref(-Inf)
 
     # Make the solution with column values `z_values` the incumbent if it is valid and better
@@ -721,6 +723,12 @@ function branch_and_price(
             print("\r\e[2K", first(row, displaysize(stdout)[2] - 1))
             flush(stdout)
         end
+        function show_iteration(it)
+            println(format_row(
+                node, phase_label(it.phase), it, node_bounds..., time() - start_time,
+                "$(it.n_columns) columns (+$(it.n_new_columns))",
+            ))
+        end
         function show_phase(phase)
             live && clear_status_line()
             println(format_row(
@@ -736,7 +744,10 @@ function branch_and_price(
             cutoff = improvement_cutoff(upper_bound),
             time_limit = remaining_time(),
             on_phase = bp_options.verbose ≥ 3 ? show_phase : nothing,
-            on_iteration = live ? show_status : nothing,
+            on_iteration = (
+                bp_options.verbose ≥ 4 ? show_iteration :
+                live ? show_status : nothing
+            ),
         )
         n_nodes += 1
 
