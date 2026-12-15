@@ -3,11 +3,13 @@
 # (path_formulation.jl); this file changes the master only through arc-set
 # rows, column bounds, SR3 rows, and the graph it passes to `solve_node!`.
 #
-# Branching follows Desaulniers et al. (2016) and Nafstad et al. (2025), in
-# order: the number of routes used, the number of routes leaving and entering
-# each depot (multi-depot instances only), the number of visits to each
-# charging station, and the flow on each arc. Within a level, the quantity
-# whose fractional part is closest to 0.5 is chosen.
+# Branching goes through levels in order (`BRANCHING_LEVELS`); within a
+# level, the quantity whose fractional part is closest to 0.5 is chosen. By
+# default, the levels are the number of visits to each charging station, then
+# the flow on each arc. Desaulniers et al. (2016) and Nafstad et al. (2025)
+# branch first on the number of routes used and the number of routes leaving
+# and entering each depot (`DESAULNIERS_BRANCHING_LEVELS`), whose children can
+# stall column generation (see `DEFAULT_BRANCHING_LEVELS`).
 
 """
     BranchingDecision(level, arcs, sense, rhs)
@@ -398,6 +400,8 @@ Options of `branch_and_price`:
 - `ip_heuristic_every`: solve the master as an IP, over its elementary
   columns, at the root, then at the first fractional node solved at least
   this many nodes after the last time;
+- `branching_levels`: the levels of `branching_candidate`, in order (see
+  `BRANCHING_LEVELS`; must include `:arc_flow`);
 - `time_limit` (s);
 - `verbose`: 0 prints nothing; 1 a row per node solved and a summary at the
   end; 2 also, when the output is a terminal, a status row for the node being
@@ -414,6 +418,7 @@ Base.@kwdef struct BPOptions
     max_SR3_rounds_node::Int = 2
     SR3_tailing_off_tol::Float64 = 1e-4
     ip_heuristic_every::Int = 1
+    branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS
     time_limit::Float64 = Inf
     verbose::Int = 1
 end
@@ -528,14 +533,24 @@ function print_run_details(
     end
     println("Branch-and-price")
     line("node selection", "best bound, ties to the deepest")
-    line("branching", data.n_depots > 1 ?
-        "routes used, then routes from and to each depot, then station visits, then arc flows" :
-        "routes used, then station visits, then arc flows"
-    )
+    line("branching", branching_levels_description(bp_options.branching_levels, data))
     line("root decisions", isempty(root_decisions) ? "none" : join(string.(root_decisions), ", "))
     line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
     line("time limit", isfinite(bp_options.time_limit) ? "$(bp_options.time_limit) s" : "none")
     println()
+end
+
+"The branching levels `levels`, in words, for the run details."
+function branching_levels_description(levels::Vector{Symbol}, data::EVRPData)
+    names = Dict(
+        :routes_used => "routes used",
+        :routes_depot => "routes from and to each depot",
+        :station_visits => "station visits",
+        :arc_flow => "arc flows",
+    )
+    # With one depot, the routes from and to it are the routes used
+    shown = [level for level in levels if level != :routes_depot || data.n_depots > 1]
+    return join((names[level] for level in shown), ", then ")
 end
 
 """
@@ -664,7 +679,8 @@ cuts. With `use_load`, if a solution needs at least L ≥ 2 routes by load
 which all nodes inherit: it tightens the LP, and no node is created with
 fewer routes, which would be infeasible but slow to prove so by column
 generation. Nodes are explored best-first (lowest bound, then deepest). A
-fractional node is branched on with `branching_candidate`.
+fractional node is branched on with `branching_candidate`, over the levels
+`branching_levels` (station visits, then arc flows, by default).
 
 Keyword arguments: those of
 `path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts` for
@@ -698,6 +714,7 @@ function branch_and_price(
     max_SR3_rounds_node::Int = 2,
     SR3_tailing_off_tol::Float64 = 1e-4,
     ip_heuristic_every::Int = 1,
+    branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS,
     time_limit::Float64 = Inf,
     verbose::Integer = 1,
     instance_name::String = "",
@@ -729,9 +746,11 @@ function branch_and_price(
         max_SR3_rounds_node = max_SR3_rounds_node,
         SR3_tailing_off_tol = SR3_tailing_off_tol,
         ip_heuristic_every = ip_heuristic_every,
+        branching_levels = branching_levels,
         time_limit = time_limit,
         verbose = verbose,
     )
+    check_branching_levels(bp_options.branching_levels)
     ng_neighborhoods = isnothing(ng_neighborhoods) ? compute_ngroute_neighborhoods(data, options) : copy(ng_neighborhoods)
 
     initial_paths = generate_artificial_paths(data)
@@ -849,7 +868,7 @@ function branch_and_price(
             status = :time_limit
         elseif result.status == :optimal && !can_prune(result.objective, upper_bound)
             result.elementary || error("Node $(node.id): the LP solution is not elementary after ng-route tightening.")
-            candidate = branching_candidate(result.paths, data)
+            candidate = branching_candidate(result.paths, data; levels = bp_options.branching_levels)
             if isnothing(candidate)
                 # Integral routes used, station visits and arc flows. If the
                 # values are fractional, routes with the same arcs share them:

@@ -4,13 +4,15 @@
 # rounds, 188200 without cuts), so the instance needs branching. Every
 # pricing method, with linear and nonlinear charging, must prove the same
 # optimum with a valid elementary solution, with and without 2-path and SR3
-# cuts, and a time limit must stop the search with consistent bounds.
+# cuts, and with the branching levels of Desaulniers et al. (2016) as well
+# as the default ones; a time limit must stop the search with consistent
+# bounds.
 # Run from the repo root: julia --project=. test/test_branch_and_price.jl
 
 using Test
 using Gurobi
 using ElectricRouting
-using ElectricRouting: compute_path_cost
+using ElectricRouting: compute_path_cost, DESAULNIERS_BRANCHING_LEVELS, branching_levels_description
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
@@ -64,6 +66,25 @@ end
         for e in r.node_log
         if e.status == :optimal && haskey(objective, e.parent_id)
     )
+end
+
+@testset "Branching levels of Desaulniers et al., $method" for
+    method in ["subpath", "monodirectional", "bidirectional"]
+
+    r = run_branch_and_price(; method, branching_levels = DESAULNIERS_BRANCHING_LEVELS)
+    @test r.status == :optimal
+    @test r.upper_bound ≈ OPTIMUM
+    @test r.lower_bound ≈ OPTIMUM
+    @test r.n_nodes > 1
+end
+
+@testset "Branching levels option" begin
+    # Invalid levels are rejected before the root is solved
+    @test_throws ArgumentError run_branch_and_price(; method = "subpath", branching_levels = [:station_visits])
+    @test branching_levels_description(DESAULNIERS_BRANCHING_LEVELS, data) ==
+        "routes used, then routes from and to each depot, then station visits, then arc flows"
+    @test branching_levels_description([:station_visits, :arc_flow], data) ==
+        "station visits, then arc flows"
 end
 
 @testset "Time limit" begin
