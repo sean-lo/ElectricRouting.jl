@@ -173,7 +173,7 @@ for (
     # Check the instance as the experiments read it: writing rounds the
     # coordinates and time windows
     written_data = read_evrptw_instance(
-        filename, n_vehicles, 1,
+        filename, 1,
         ;
         multidepot = true,
         data_dir = "$(@__DIR__)/../data/evrptw_multidepot",

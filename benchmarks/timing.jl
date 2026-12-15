@@ -42,7 +42,7 @@ function parse_args(args)
 end
 
 function run_instance(env, inst, method, time_limit, nonlinear)
-    data = read_evrptw_instance(inst, 10, 1; multidepot = true, data_dir = DATA_DIR)
+    data = read_evrptw_instance(inst, 1; multidepot = true, data_dir = DATA_DIR)
     graph = generate_graph_from_data(data)
     t = @elapsed res = path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         data, graph;

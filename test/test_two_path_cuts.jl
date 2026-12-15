@@ -20,7 +20,7 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
 
 data = read_evrptw_instance(
-    "016_08_small_01", 10, 1;
+    "016_08_small_01", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 settings = ProblemSettings(use_load = true, use_time_windows = true)
@@ -178,7 +178,7 @@ end
 # nonlinear charging (test/test_branch_and_price.jl)
 const OPTIMUM = 190453.0
 node_data = read_evrptw_instance(
-    "016_08_small_02", 10, 1;
+    "016_08_small_02", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 node_graph = generate_graph_from_data(node_data)

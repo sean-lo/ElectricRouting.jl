@@ -77,7 +77,6 @@ for (
 
     data = read_evrptw_instance(
         filename,
-        5,
         1,
         ;
         data_dir = "data/evrptw_multidepot",

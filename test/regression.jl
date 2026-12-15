@@ -55,7 +55,6 @@ const RTOL = 1e-6
 # Settings of experiments/multidepot/03a, except best-first exploration and one
 # customer in each station's ng-neighborhood (03a used breadth-first exploration
 # and none)
-const N_VEHICLES = 10
 const CG_KWARGS = (
     use_time_windows = true,
     use_load = true,
@@ -84,7 +83,7 @@ end
 run_key(instance, method, nonlinear) = nonlinear ? "$(instance)/$(method)/nonlinear" : "$(instance)/$(method)"
 
 function run_one(instance::String, method::String, nonlinear::Bool, env)
-    data = read_evrptw_instance(instance, N_VEHICLES, 1; multidepot = true, data_dir = DATA_DIR)
+    data = read_evrptw_instance(instance, 1; multidepot = true, data_dir = DATA_DIR)
     graph = generate_graph_from_data(data)
     runtime = @elapsed res = path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         data, graph; Env = env, method = method, use_nonlinear_charging = nonlinear, CG_KWARGS...,

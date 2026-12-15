@@ -14,11 +14,21 @@ function transform_floats(
     end
 end
 
+"""
+    read_evrptw_instance(instance_name, travel_cost_coeff; n_vehicles = nothing, multidepot = false, ...)
+
+Reads `<data_dir>/Instances/<instance_name>.txt`. A single-depot instance
+needs `n_vehicles`. A multidepot instance takes the vehicles starting and
+ending at each depot from the file; with `n_vehicles` the starts are scaled
+to `n_vehicles` vehicles in the file's proportions (see
+[`set_n_vehicles`](@ref)). Use [`set_vehicles`](@ref) on the result to choose
+the depots too.
+"""
 function read_evrptw_instance(
     instance_name::String,
-    n_vehicles::Int,
     travel_cost_coeff::Int,
     ;
+    n_vehicles::Union{Int, Nothing} = nothing, # If nothing, read from file (multidepot only)
     n_charging::Int = 0, # If 0, read from file
     n_customers::Int = 0, # If 0, read from file
     scale_time_horizon::Float64 = 1.0,
@@ -27,6 +37,10 @@ function read_evrptw_instance(
     separate_source_sink::Bool = false,
     data_dir::String = "data/evrptw",
 )
+    if !multidepot && isnothing(n_vehicles)
+        error("n_vehicles is required for a single-depot instance")
+    end
+
     # Read instance
     instance_fp = joinpath(data_dir, "Instances/", instance_name * ".txt")
     instance_lines = readlines(instance_fp)
@@ -79,7 +93,6 @@ function read_evrptw_instance(
 
     N_customers = 1:n_customers
     N_depots = n_customers+1:n_customers+n_depots_
-    N_vehicles = 1:n_vehicles
     N_charging = n_customers+n_depots_+1:n_customers+n_depots_+n_charging
     N_depots_charging = n_customers+1:n_customers+n_depots_+n_charging
     N_nodes = 1:n_customers+n_depots_+n_charging
@@ -116,40 +129,29 @@ function read_evrptw_instance(
 
     distances = Distances.pairwise(Euclidean(), coords; dims=2)
     
-    # Starting locations of vehicles
+    # Starting and ending locations of vehicles. In a multidepot instance the
+    # file gives them; they are rescaled to n_vehicles, if given, at the end.
     if multidepot
-        # @assert sort(keys(multidepot_v_start)) == N_depots
-        # @assert sort(keys(multidepot_v_end)) == N_depots
-        # @assert sum(values(multidepot_v_start)) == n_vehicles
-        # @assert sum(values(multidepot_v_end)) <= n_vehicles
-        # v_start = multidepot_v_start
-        # v_end = multidepot_v_end
         sep_start = findlast(x -> occursin(r"^Vehicle start locations", x), instance_lines)
-        V = Dict{Int, Vector{Int}}()
         v_start = Dict{Int, Int}()
-        nv = 0
         for i in 1:n_depots
             m = match(r"^D(\d+):\s+(\d+)", instance_lines[sep_start + i])
             depot = parse(Int, m[1]) + n_customers
-            val = parse(Int, m[2])
-            v_start[depot] = val
-            V[depot] = collect(nv+1:nv+val)
-            nv += val
+            v_start[depot] = parse(Int, m[2])
         end
         sep_end = findlast(x -> occursin(r"^Vehicle end locations", x), instance_lines)
         v_end = Dict{Int, Int}()
         for i in 1:n_depots
             m = match(r"^D(\d+):\s+(\d+)", instance_lines[sep_end + i])
             depot = parse(Int, m[1]) + n_customers
-            val = parse(Int, m[2])
-            v_end[depot] = val
+            v_end[depot] = parse(Int, m[2])
         end
     else
         @assert n_depots == 1
-        start_depots = repeat(N_depots, n_vehicles)
-        V = Dict(N_depots[1] => collect(1:n_vehicles))
-        v_start = v_end = Dict(N_depots[1] => n_vehicles)
+        v_start = Dict(N_depots[1] => n_vehicles)
+        v_end = Dict(N_depots[1] => n_vehicles)
     end
+    n_vehicles_read = sum(values(v_start))
 
     # Travel cost
     c = transform_floats.(distances)
@@ -213,13 +215,13 @@ function read_evrptw_instance(
     data = EVRPData(
         n_depots_,
         n_customers,
-        n_vehicles,
+        n_vehicles_read,
         n_charging,
         n_depots_ + n_charging,
         n_nodes,
         N_customers,
         N_depots,
-        N_vehicles,
+        1:n_vehicles_read,
         N_charging,
         N_depots_charging,
         N_nodes,
@@ -236,7 +238,7 @@ function read_evrptw_instance(
         charging_coords,
         coords,
         distances,
-        V,
+        assign_vehicles(v_start),
         v_start,
         v_end,
         c,
@@ -252,7 +254,8 @@ function read_evrptw_instance(
         travel_cost_coeff,
     )
 
-    return data
+    # Spread n_vehicles over the depots as the file does
+    return isnothing(n_vehicles) ? data : set_n_vehicles(data, n_vehicles)
 end
 
 function stretch_time_windows!(

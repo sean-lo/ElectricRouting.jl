@@ -17,7 +17,7 @@ const GRB_ENV = Gurobi.Env()
 const OPTIMUM = 190453.0
 
 data = read_evrptw_instance(
-    "016_08_small_02", 10, 1;
+    "016_08_small_02", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 graph = generate_graph_from_data(data)

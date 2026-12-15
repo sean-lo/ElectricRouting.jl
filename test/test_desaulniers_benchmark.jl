@@ -20,7 +20,7 @@ customers 1, 2, 3 and the first charging station `r`. Returns the data and the
 node sequence.
 """
 function figure3_instance(; window_3 = (190, 220))
-    base = read_evrptw_instance("016_08_big_01", 10, 1; multidepot = true, data_dir = DATA_DIR)
+    base = read_evrptw_instance("016_08_big_01", 1; multidepot = true, data_dir = DATA_DIR)
     @assert base.B == 50 * SCALE
     o, r = first(base.N_depots), first(base.N_charging)
     nodes = [o, 1, r, 2, 3]
@@ -94,7 +94,7 @@ end
     end
 
     @testset "reverse_data and reverse_graph" begin
-        data = read_evrptw_instance("016_08_small_01", 10, 1; multidepot = true, data_dir = DATA_DIR)
+        data = read_evrptw_instance("016_08_small_01", 1; multidepot = true, data_dir = DATA_DIR)
         rdata = reverse_data(data)
         @test rdata.t == permutedims(data.t)
         @test rdata.q == permutedims(data.q)

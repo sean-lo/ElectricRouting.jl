@@ -20,9 +20,9 @@ for instance_type in [
             filename = basename(fp)[1:end-4]
             data = read_evrptw_instance(
                 filename,
-                5,
                 1,
                 ;
+                n_vehicles = 5,
                 data_dir = "data/evrptw",
             )
             graph = generate_graph_from_data(data)
