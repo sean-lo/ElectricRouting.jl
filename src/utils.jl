@@ -7,6 +7,7 @@ using Distances
 using Printf
 using Graphs
 using LinearAlgebra
+using Accessors: setproperties
 using Plots
 using ColorSchemes
 using CSV
@@ -263,6 +264,111 @@ fixes the routes from any other depot to 0, so only these depots start
 routes in pricing.
 """
 start_depots(data::EVRPData) = [d for d in data.N_depots if get(data.v_start, d, 0) > 0]
+
+"""
+    assign_vehicles(v_start::Dict{Int, Int})
+
+The vehicles starting at each depot, numbered consecutively in depot order:
+with `v_start = Dict(17 => 2, 18 => 0, 19 => 3)` this is
+`Dict(17 => [1, 2], 18 => [], 19 => [3, 4, 5])`.
+"""
+function assign_vehicles(v_start::Dict{Int, Int})
+    V = Dict{Int, Vector{Int}}()
+    nv = 0
+    for depot in sort(collect(keys(v_start)))
+        V[depot] = collect(nv+1:nv+v_start[depot])
+        nv += v_start[depot]
+    end
+    return V
+end
+
+"""
+    scale_vehicle_starts(v_start::Dict{Int, Int}, n_vehicles::Int)
+
+Spreads `n_vehicles` over the depots in proportion to `v_start`, rounding by
+largest remainder (ties go to the lower-numbered depot). A depot with no
+vehicles in `v_start` gets none.
+"""
+function scale_vehicle_starts(v_start::Dict{Int, Int}, n_vehicles::Int)
+    total = sum(values(v_start))
+    total > 0 || error("v_start has no vehicles to scale")
+    total == n_vehicles && return copy(v_start)
+    depots = sort(collect(keys(v_start)))
+    quotas = [v_start[depot] * n_vehicles / total for depot in depots]
+    counts = floor.(Int, quotas)
+    # Hand the vehicles left over to the largest remainders
+    order = sortperm(quotas .- counts, rev = true)  # stable, so ties keep depot order
+    for k in order[1:n_vehicles-sum(counts)]
+        counts[k] += 1
+    end
+    return Dict(depots .=> counts)
+end
+
+"""
+    set_vehicles(data::EVRPData; v_start, v_end = data.v_end)
+
+A copy of `data` with `v_start[n]` vehicles starting at depot `n` and at least
+`v_end[n]` ending there. The number of vehicles becomes `sum(v_start)`, and the
+vehicles are renumbered by [`assign_vehicles`](@ref). Each of `v_start` and
+`v_end` is either a `Dict` from depot node to count (a depot left out gets 0)
+or a vector of counts in the order of `data.N_depots` (D1, D2, ...).
+
+Build the graph from the returned data, not from `data`.
+"""
+function set_vehicles(
+    data::EVRPData,
+    ;
+    v_start::Union{AbstractDict{Int, Int}, AbstractVector{Int}},
+    v_end::Union{AbstractDict{Int, Int}, AbstractVector{Int}} = data.v_end,
+)
+    v_start = depot_counts(data, v_start)
+    v_end = depot_counts(data, v_end)
+    n_vehicles = sum(values(v_start))
+    n_vehicles > 0 || error("v_start has no vehicles")
+    sum(values(v_end)) <= n_vehicles || error(
+        "v_end requires $(sum(values(v_end))) vehicles to end at depots, " *
+        "but only $n_vehicles start"
+    )
+    return setproperties(data, (
+        n_vehicles = n_vehicles,
+        N_vehicles = 1:n_vehicles,
+        V = assign_vehicles(v_start),
+        v_start = v_start,
+        v_end = v_end,
+    ))
+end
+
+"""
+    set_n_vehicles(data::EVRPData, n_vehicles::Int)
+
+A copy of `data` with `n_vehicles` vehicles, spread over the depots in
+proportion to `data.v_start` (see [`scale_vehicle_starts`](@ref)). `v_end` is
+kept.
+"""
+function set_n_vehicles(data::EVRPData, n_vehicles::Int)
+    return set_vehicles(data; v_start = scale_vehicle_starts(data.v_start, n_vehicles))
+end
+
+"""
+    depot_counts(data::EVRPData, counts)
+
+`counts` as a `Dict` from each depot node of `data` to a nonnegative count.
+`counts` is either a `Dict` keyed by depot node (a depot left out gets 0) or
+a vector of counts in the order of `data.N_depots`.
+"""
+function depot_counts(data::EVRPData, counts::AbstractDict{Int, Int})
+    extra = setdiff(keys(counts), data.N_depots)
+    isempty(extra) || error("not depots: $(sort(collect(extra))); depots are $(data.N_depots)")
+    return depot_counts(data, [get(counts, depot, 0) for depot in data.N_depots])
+end
+
+function depot_counts(data::EVRPData, counts::AbstractVector{Int})
+    length(counts) == data.n_depots || error(
+        "got $(length(counts)) counts for $(data.n_depots) depots"
+    )
+    all(>=(0), counts) || error("vehicle counts must be nonnegative, got $counts")
+    return Dict{Int, Int}(data.N_depots .=> counts)
+end
 
 """
     relax_time_windows(data::EVRPData)
