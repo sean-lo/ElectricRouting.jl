@@ -313,7 +313,11 @@ vehicles are renumbered by [`assign_vehicles`](@ref). Each of `v_start` and
 `v_end` is either a `Dict` from depot node to count (a depot left out gets 0)
 or a vector of counts in the order of `data.N_depots` (D1, D2, ...).
 
-Build the graph from the returned data, not from `data`.
+The load capacity `C` is scaled by the old over the new number of vehicles,
+rounded up, so that the fleet's total capacity does not drop.
+
+Errors if no vehicle starts or if the `v_end` requirements need more vehicles
+than start. Build the graph from the returned data, not from `data`.
 """
 function set_vehicles(
     data::EVRPData,
@@ -335,6 +339,7 @@ function set_vehicles(
         V = assign_vehicles(v_start),
         v_start = v_start,
         v_end = v_end,
+        C = cld(data.C * data.n_vehicles, n_vehicles),
     ))
 end
 
@@ -343,7 +348,8 @@ end
 
 A copy of `data` with `n_vehicles` vehicles, spread over the depots in
 proportion to `data.v_start` (see [`scale_vehicle_starts`](@ref)). `v_end` is
-kept.
+kept, and the load capacity is scaled as in [`set_vehicles`](@ref). Errors if
+fewer than `sum(data.v_end)` vehicles would remain.
 """
 function set_n_vehicles(data::EVRPData, n_vehicles::Int)
     return set_vehicles(data; v_start = scale_vehicle_starts(data.v_start, n_vehicles))

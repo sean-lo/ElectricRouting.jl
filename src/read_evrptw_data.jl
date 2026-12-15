@@ -20,9 +20,9 @@ end
 Reads `<data_dir>/Instances/<instance_name>.txt`. A single-depot instance
 needs `n_vehicles`. A multidepot instance takes the vehicles starting and
 ending at each depot from the file; with `n_vehicles` the starts are scaled
-to `n_vehicles` vehicles in the file's proportions (see
-[`set_n_vehicles`](@ref)). Use [`set_vehicles`](@ref) on the result to choose
-the depots too.
+to `n_vehicles` vehicles in the file's proportions, and the load capacity
+inversely (see [`set_n_vehicles`](@ref)). Use [`set_vehicles`](@ref) on the
+result to choose the depots too.
 """
 function read_evrptw_instance(
     instance_name::String,
