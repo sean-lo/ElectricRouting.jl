@@ -2,8 +2,8 @@
 # (src/branch_and_price.jl): arc flows of an LP solution, the choice of
 # branching level and candidate, how each decision is imposed (rows or
 # removed arcs), node graphs, including that every pricing method
-# generates no path using a removed arc, and moving the master between
-# nodes.
+# generates no path using a removed arc, moving the master between nodes,
+# and the load bound on the number of routes.
 # Run from the repo root: julia --project=. test/test_branching.jl
 
 using Test
@@ -14,7 +14,8 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     path_formulation_column_generation_solve_linear_relaxation!, compute_arc_modified_costs,
     ArcSetRow, BranchingDecision, branching_constraints, branching_candidate, node_graph,
     route_arcs, depot_out_arcs, depot_in_arcs, station_arcs, arc_flows, uses_arcs,
-    BPNode, activate_node!, check_node_state, solve_node!, active_column_ids
+    BPNode, activate_node!, check_node_state, solve_node!, active_column_ids,
+    max_route_load, min_routes
 using JuMP: has_upper_bound
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
@@ -104,6 +105,25 @@ end
     ], data))
     # Fractional only within the tolerance: no branching
     @test isnothing(branching_candidate([(1.0 - 1e-8, route(d, c1, d))], data))
+end
+
+@testset "Load bound on routes" begin
+    # Demands are multiples of 10: with C = 55, a route carries at most 50
+    @test all(data.d[data.N_customers] .% 10 .== 0)
+    total_demand = sum(data.d[data.N_customers])
+    for (C, max_load) in [(data.C, data.C), (55, 50), (5, 0)]
+        C_data = ElectricRouting.setproperties(data, (C = C,))
+        @test max_route_load(C_data) == max_load
+        if max_load > 0
+            @test min_routes(C_data) == cld(total_demand, max_load)
+        else
+            @test_throws ErrorException min_routes(C_data)
+        end
+    end
+    # No subset of the demands sums to more than the total
+    big_data = ElectricRouting.setproperties(data, (C = total_demand + 7,))
+    @test max_route_load(big_data) == total_demand
+    @test min_routes(big_data) == 1
 end
 
 @testset "Branching decision printout" begin

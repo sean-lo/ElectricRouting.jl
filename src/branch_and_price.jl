@@ -77,6 +77,42 @@ route_arcs(data::EVRPData) = Set(
             if j != i
 )
 
+"""
+    max_route_load(data)
+
+The largest load a route can carry: the largest total demand of a set of
+customers that is at most `data.C`. It is below `data.C` when no set of
+customers fills a vehicle exactly, e.g. when all demands are multiples of 10
+and `data.C` is not.
+"""
+function max_route_load(data::EVRPData)
+    # fits[l + 1]: some set of customers has total demand l
+    fits = falses(data.C + 1)
+    fits[1] = true
+    for i in data.N_customers
+        for l in data.C:-1:data.d[i]
+            fits[l + 1] |= fits[l + 1 - data.d[i]]
+        end
+    end
+    return findlast(fits) - 1
+end
+
+"""
+    min_routes(data)
+
+A lower bound on the number of nonempty routes of a solution in which each
+route's load is at most `data.C`: the total customer demand over
+[`max_route_load`](@ref), rounded up. Errors if no customer with a demand
+fits in a vehicle.
+"""
+function min_routes(data::EVRPData)
+    total_demand = sum(data.d[data.N_customers])
+    total_demand == 0 && return 0
+    max_load = max_route_load(data)
+    max_load > 0 || error("no customer with a demand fits in a vehicle (load capacity $(data.C))")
+    return cld(total_demand, max_load)
+end
+
 "Arcs out of the depot `depot`, except the self-loop of empty routes: each nonempty route from `depot` uses exactly one."
 depot_out_arcs(depot::Int, data::EVRPData) = Set(
     (depot, j)
@@ -214,7 +250,8 @@ end
 
 A node of the branch-and-price tree:
 - its id and its parent's id (0 for the root), and its depth;
-- `decisions`: the branching decisions from the root to the node;
+- `decisions`: the branching decisions from the root to the node, after
+  those the root starts with (see `branch_and_price`);
 - `SR3_cuts`: the SR3 cuts it starts with, those of its parent at the end of
   the parent's solve;
 - `lower_bound`: a lower bound on its LP value, its parent's LP value until
@@ -404,10 +441,11 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
 end
 
 """
-    print_run_details(data, graph, settings, options, bp_options; instance_name = "")
+    print_run_details(data, graph, settings, options, bp_options; instance_name = "", root_decisions = [])
 
 Print, before the log of `branch_and_price`, the instance, the problem
-settings, the pricing options and the branch-and-price options of the run.
+settings, the pricing options and the branch-and-price options of the run,
+with the decisions `root_decisions` that the root starts with.
 """
 function print_run_details(
     data::EVRPData,
@@ -417,6 +455,7 @@ function print_run_details(
     bp_options::BPOptions,
     ;
     instance_name::String = "",
+    root_decisions::Vector{BranchingDecision} = BranchingDecision[],
 )
     line(label, value) = @printf("  %-30s %s\n", label, value)
     println("Starting branch-and-price on the path formulation.")
@@ -456,6 +495,7 @@ function print_run_details(
         "routes used, then routes from and to each depot, then station visits, then arc flows" :
         "routes used, then station visits, then arc flows"
     )
+    line("root decisions", isempty(root_decisions) ? "none" : join(string.(root_decisions), ", "))
     line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
     line("time limit", isfinite(bp_options.time_limit) ? "$(bp_options.time_limit) s" : "none")
     println()
@@ -582,7 +622,11 @@ ng-routes are tightened until the LP solution is elementary, then 2-path
 cuts are added while any is violated (if `use_two_path_cuts`), then a capped
 number of SR3 cut rounds is added. The ng-neighborhoods and the 2-path cuts
 are shared by all nodes and only grow; a node inherits its parent's SR3
-cuts. Nodes are explored best-first (lowest bound, then deepest). A
+cuts. With `use_load`, if a solution needs at least L ≥ 2 routes by load
+([`min_routes`](@ref)), the root starts with the decision `routes_used ≥ L`,
+which all nodes inherit: it tightens the LP, and no node is created with
+fewer routes, which would be infeasible but slow to prove so by column
+generation. Nodes are explored best-first (lowest bound, then deepest). A
 fractional node is branched on with `branching_candidate`.
 
 Keyword arguments: those of
@@ -663,7 +707,12 @@ function branch_and_price(
 
     upper_bound = Inf
     incumbent = Tuple{Float64, Path}[]
-    open_nodes = [BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), -Inf)]
+    root_decisions = BranchingDecision[]
+    L = use_load ? min_routes(data) : 0
+    if L ≥ 2
+        push!(root_decisions, BranchingDecision(:routes_used, route_arcs(data), :ge, L))
+    end
+    open_nodes = [BPNode(1, 0, 0, root_decisions, Set{NTuple{3, Int}}(), -Inf)]
     n_nodes = 0
     n_created = 1
     last_ip_heuristic_node = 0  # value of `n_nodes` when the IP heuristic last ran
@@ -687,7 +736,7 @@ function branch_and_price(
     end
 
     if bp_options.verbose ≥ 1
-        print_run_details(data, graph, settings, options, bp_options; instance_name = instance_name)
+        print_run_details(data, graph, settings, options, bp_options; instance_name = instance_name, root_decisions = root_decisions)
         @printf("%1s %6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
             "", "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
