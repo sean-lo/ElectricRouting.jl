@@ -15,7 +15,7 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     ArcSetRow, BranchingDecision, branching_constraints, select_branching_decisions,
     build_node_graph, DESAULNIERS_BRANCHING_LEVELS,
     arcs_out_of_depots, arcs_out_of_depot, arcs_into_depot, arcs_into_charging_station,
-    arc_flows, path_uses_any_arc_from,
+    compute_arc_flows, path_uses_any_arc_from,
     BPNode, activate_node_in_master!, check_master_matches_node, solve_node!, active_column_ids,
     max_feasible_route_load, min_routes_by_load
 using JuMP: has_upper_bound
@@ -50,7 +50,7 @@ function route(nodes...; artificial = false)
 end
 
 @testset "Arc flows" begin
-    flows = arc_flows([
+    flows = compute_arc_flows([
         (0.5, route(d, c1, c2, d)),
         (0.25, route(d, c1, c2, c1, d)),
         (1.0, route(d, c1, d; artificial = true)),
@@ -300,7 +300,7 @@ end
     # solution satisfies, so that it stays feasible: removed arcs (visits ≤ 0
     # to an unvisited station, x_ij ≥ 1 on a used customer–customer arc) and
     # rows (its parent's, and x_ij ≥ 1 on a used arc out of a station)
-    flows = arc_flows(right_result.paths)
+    flows = compute_arc_flows(right_result.paths)
     unvisited = first(t for t in data.N_charging if !any(a[2] == t && f > 1e-6 for (a, f) in flows))
     customer_arc = first(a for (a, f) in flows if f > 1 - 1e-6 && a[1] in data.N_customers && a[2] in data.N_customers)
     station_arc = first(a for (a, f) in flows if f > 1 - 1e-6 && a[1] in data.N_charging)

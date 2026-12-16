@@ -11,8 +11,8 @@ using Random
 using Combinatorics: combinations, permutations
 using Gurobi
 using ElectricRouting
-using ElectricRouting: shortest_travel_times, single_route_feasible,
-    connected_vertex_sets, separate_two_path_cuts,
+using ElectricRouting: compute_shortest_travel_times, check_single_route_can_serve_customers,
+    enumerate_connected_vertex_sets, separate_two_path_cuts,
     ColumnPool, add_column!, generate_artificial_paths, add_empty_paths!,
     path_formulation_build_model, solve_node!
 
@@ -24,7 +24,7 @@ data = read_evrptw_instance(
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 settings = ProblemSettings(use_load = true, use_time_windows = true)
-τ = shortest_travel_times(data)
+τ = compute_shortest_travel_times(data)
 d = first(data.N_depots)
 
 "A path through `nodes`, with only the fields that separation reads."
@@ -85,7 +85,7 @@ end
     for size in 1:6, _ in 1:30
         K = randperm(rng, data.n_customers)[1:size]
         for test_settings in [settings, ProblemSettings(use_load = false, use_time_windows = true)]
-            feasible = single_route_feasible(K, test_data, test_settings, τ)
+            feasible = check_single_route_can_serve_customers(K, test_data, test_settings, τ)
             @test feasible == brute_force_feasible(K, test_data, test_settings, τ)
             push!(outcomes, feasible)
         end
@@ -96,12 +96,12 @@ end
 
 @testset "Single-route test, load and horizon" begin
     # Each customer of the instance can be served alone
-    @test all(single_route_feasible([c], data, settings, τ) for c in data.N_customers)
+    @test all(check_single_route_can_serve_customers([c], data, settings, τ) for c in data.N_customers)
     # The two largest demands exceed the capacity
     K = sortperm(data.d[data.N_customers], rev = true)[1:2]
     @test sum(data.d[K]) > data.C
-    @test !single_route_feasible(K, data, settings, τ)
-    @test single_route_feasible(K, data, ProblemSettings(use_load = false, use_time_windows = false), τ)
+    @test !check_single_route_can_serve_customers(K, data, settings, τ)
+    @test check_single_route_can_serve_customers(K, data, ProblemSettings(use_load = false, use_time_windows = false), τ)
 end
 
 @testset "Connected vertex sets" begin
@@ -131,7 +131,7 @@ end
         expected = Set(
             W for size in 1:max_size for W in combinations(vertices, size) if connected(W)
         )
-        sets = connected_vertex_sets(neighbors, max_size)
+        sets = enumerate_connected_vertex_sets(neighbors, max_size)
         @test length(sets) == length(expected)
         @test Set(sets) == expected
     end

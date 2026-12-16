@@ -28,13 +28,13 @@ const TWO_PATH_VIOLATION_TOL = 1e-3
 const SUPPORT_FLOW_TOL = 1e-6
 
 """
-    arc_flows(paths)
+    compute_arc_flows(paths)
 
 Flow on each arc in the LP solution with support `paths` (as `(value,
 path)`): the sum over paths of the value times the number of times the path
 uses the arc. Artificial paths are skipped.
 """
-function arc_flows(paths::Vector{Tuple{Float64, Path}})
+function compute_arc_flows(paths::Vector{Tuple{Float64, Path}})
     flows = Dict{Tuple{Int, Int}, Float64}()
     for (val, p) in paths
         if p.artificial
@@ -48,14 +48,14 @@ function arc_flows(paths::Vector{Tuple{Float64, Path}})
 end
 
 """
-    shortest_travel_times(data)
+    compute_shortest_travel_times(data)
 
 Shortest travel time between each pair of nodes, through any nodes
 (Floyd–Warshall on `data.t`). `data.t` comes from rounded distances, so it
 may violate the triangle inequality: a route can then be faster through
 another node.
 """
-function shortest_travel_times(data::EVRPData)
+function compute_shortest_travel_times(data::EVRPData)
     τ = Float64.(data.t)
     for k in data.N_nodes
         for j in data.N_nodes
@@ -68,26 +68,26 @@ function shortest_travel_times(data::EVRPData)
 end
 
 """
-    single_route_feasible(K, data, settings, τ)
+    check_single_route_can_serve_customers(K, data, settings, τ)
 
 Whether a single route can serve all the customers `K` (at most about 10),
 ignoring the battery: their load is at most the capacity (if
 `settings.use_load`), and some order of `K` respects their time windows (if
 `settings.use_time_windows`; otherwise only the horizon `data.T`), starting
 at time 0 from a depot where vehicles start and ending at any depot, with
-the travel times `τ` (`shortest_travel_times`).
+the travel times `τ` (`compute_shortest_travel_times`).
 
 Decided exactly by dynamic programming on the earliest time at which
 service can start at the last customer of a route that has served a subset
 of `K`: waiting is allowed, so the earliest time dominates.
 """
-function single_route_feasible(
+function check_single_route_can_serve_customers(
     K::Vector{Int},
     data::EVRPData,
     settings::ProblemSettings,
     τ::Matrix{Float64},
 )
-    window(j::Int) = (
+    get_time_window(j::Int) = (
         settings.use_time_windows
         ? (data.α[j], min(data.β[j], data.T))
         : (0, data.T)
@@ -107,7 +107,7 @@ function single_route_feasible(
     full = (1 << n) - 1
     earliest = fill(Inf, full + 1, n)
     for k in 1:n
-        (α, β) = window(K[k])
+        (α, β) = get_time_window(K[k])
         arrival = max(minimum(τ[o, K[k]] for o in depots), α)
         if arrival ≤ β
             earliest[(1 << (k - 1)) + 1, k] = arrival
@@ -122,7 +122,7 @@ function single_route_feasible(
             if S & (1 << (l - 1)) != 0
                 continue
             end
-            (α, β) = window(K[l])
+            (α, β) = get_time_window(K[l])
             arrival = max(earliest[S + 1, k] + τ[K[k], K[l]], α)
             if arrival ≤ β
                 S_next = S | (1 << (l - 1))
@@ -137,13 +137,13 @@ function single_route_feasible(
 end
 
 """
-    connected_vertex_sets(neighbors, max_size)
+    enumerate_connected_vertex_sets(neighbors, max_size)
 
 All sets of at most `max_size` vertices that are connected in the
 undirected graph with adjacency `neighbors` (vertex => its neighbors), as
 sorted vectors. Built by size, adding one neighbor at a time.
 """
-function connected_vertex_sets(neighbors::Dict{Int, Set{Int}}, max_size::Int)
+function enumerate_connected_vertex_sets(neighbors::Dict{Int, Set{Int}}, max_size::Int)
     layer = [[v] for v in sort(collect(keys(neighbors)))]
     seen = Set(layer)
     for _ in 2:max_size
@@ -189,7 +189,7 @@ function separate_two_path_cuts(
     # Support graph on customers and charging stations
     neighbors = Dict{Int, Set{Int}}()
     in_flows = Dict{Int, Vector{Tuple{Int, Float64}}}()
-    for ((i, j), x) in arc_flows(lp_paths)
+    for ((i, j), x) in compute_arc_flows(lp_paths)
         if x ≤ SUPPORT_FLOW_TOL
             continue
         end
@@ -210,10 +210,10 @@ function separate_two_path_cuts(
         end
     end
 
-    τ = shortest_travel_times(data)
+    τ = compute_shortest_travel_times(data)
     feasible = Dict{Vector{Int}, Bool}()
     cuts = Tuple{Float64, Vector{Int}}[]
-    for W in connected_vertex_sets(neighbors, max_set_size)
+    for W in enumerate_connected_vertex_sets(neighbors, max_set_size)
         if W in existing
             continue
         end
@@ -235,7 +235,11 @@ function separate_two_path_cuts(
             continue
         end
         # Many sets differ only by stations
-        if get!(() -> single_route_feasible(K, data, settings, τ), feasible, K)
+        if get!(
+            () -> check_single_route_can_serve_customers(K, data, settings, τ),
+            feasible,
+            K,
+        )
             continue
         end
         push!(cuts, (violation, W))

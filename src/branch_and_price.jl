@@ -288,7 +288,7 @@ function select_branching_decisions(
     end
 
     check_branching_levels(levels)
-    flows = arc_flows(paths)
+    flows = compute_arc_flows(paths)
     for candidates in get_branching_candidates_at_level.(levels)
         best = nothing
         best_fractional_part = tol
