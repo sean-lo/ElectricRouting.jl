@@ -22,6 +22,7 @@ include("nafstad_benchmark.jl")
 include("feasibility.jl")
 include("branch_and_price.jl")
 include("arc_formulation.jl")
+include("plotting.jl")
 
 # Core types
 export EVRPData, EVRPGraph, Path, Subpath, ChargingArc
