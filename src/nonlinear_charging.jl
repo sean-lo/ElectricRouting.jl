@@ -263,17 +263,6 @@ function compute_charging_duration(
     end
 end
 
-# function compute_charging_duration(
-#     g::PiecewiseLinearIncreasingConcaveFunction,
-#     ginv::PiecewiseLinearIncreasingConvexFunction,
-#     charge_lower::Real,
-#     charge_upper::Real,
-# )
-#     @assert charge_lower ≤ ginv.max_val "Input $charge_lower exceeds maximum value $(ginv.max_val) of piecewise linear function."
-#     @assert charge_upper ≤ g.inv_max_val "Input $charge_upper exceeds maximum value $(g.inv_max_val) of piecewise linear function."
-#     return ginv(charge_upper) - ginv(charge_lower)
-# end
-
 function compute_end_charge(
     g::PiecewiseLinearIncreasingConcaveFunction,
     charging_duration::Real,
