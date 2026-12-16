@@ -1,4 +1,5 @@
 using Random
+using Graphs
 
 """
 Multi-start regret insertion heuristic for primal solutions
@@ -7,16 +8,20 @@ tell whether a solution fits a node (`check_solution_fits_node`).
 
 A route is a node sequence from a start depot to an end depot. There is one
 route per vehicle, starting at its depot in `data.V`; a route with no
-customer is empty (`[a, b]`, or the self-loop `[a, a]`). Customers are
+customer is either the empty self-loop `[a, a]`, or, for a route that must
+end at another depot `b`, a chain of stations from `a` to `b`
+(`build_initial_routes_meeting_end_depot_requirements`). Customers are
 inserted one at a time by regret-2 insertion (Potvin & Rousseau 1993): the
 customer inserted next is the one whose cheapest insertion over all routes
 beats its second-cheapest by the most. An insertion is a candidate only if it
 uses arcs of the graph, keeps the load within capacity, does not push an
 arc-set row away from its bound (see `check_route_change_respects_rows`) and
-leaves the route feasible (`check_node_sequence_feasibility`). If the route
-runs out of charge, one charging station is inserted around the customer
-(`find_cheapest_station_repair`). Feasibility is decided exactly, after cheap
-necessary tests (`check_node_sequence_passes_quick_tests`).
+leaves the route feasible (`check_node_sequence_feasibility`). The customer
+is linked to each neighbor directly or through a charging station, and if
+the route runs out of charge, stations are inserted elsewhere
+(`find_cheapest_station_repair`, `find_greedy_multi_station_repair`).
+Feasibility is decided exactly, after cheap necessary tests
+(`check_node_sequence_passes_quick_tests`).
 """
 
 "Travel cost of the route `nodes`."
@@ -340,10 +345,14 @@ function find_greedy_multi_station_repair(
 end
 
 """
-    find_best_insertion_into_route(u, nodes, data, graph, settings, rows, usage)
+    find_best_insertion_into_route(u, nodes, data, graph, settings, rows, usage;
+        replaced_nodes = nodes)
 
 The cheapest feasible insertion of the customer `u` into the route `nodes`,
-as `(cost increase, new nodes)`, or `nothing` if there is none. At each
+as `(cost increase, new nodes)`, or `nothing` if there is none. The rows
+`rows` are checked against `replaced_nodes`, the route that the new route
+replaces in the solution (`nodes` unless the route is built on another
+one, see `build_routes_by_regret_insertion`). At each
 position, `u` is linked to each neighbor either directly or through a
 charging station (some customers have no arc to or from the depots), on arcs
 of `graph`; these links are tried from the cheapest. A candidate that runs
@@ -359,6 +368,8 @@ function find_best_insertion_into_route(
     settings::ProblemSettings,
     rows::Vector{ArcSetRow},
     usage::Vector{Int},
+    ;
+    replaced_nodes::Vector{Int} = nodes,
 )
     if settings.use_load
         load = sum((data.d[i] for i in nodes if i in data.N_customers); init = 0)
@@ -417,7 +428,7 @@ function find_best_insertion_into_route(
             )
                 break
             end
-            if !check_route_change_respects_rows(nodes, candidate, rows, usage)
+            if !check_route_change_respects_rows(replaced_nodes, candidate, rows, usage)
                 continue
             end
             (time_ok, charge_ok) = check_node_sequence_passes_quick_tests(candidate, data, settings)
@@ -434,13 +445,13 @@ function find_best_insertion_into_route(
             repair = nothing
             if is_direct
                 repair = find_cheapest_station_repair(
-                    nodes, candidate, k + 1,
+                    replaced_nodes, candidate, k + 1,
                     data, graph, settings, rows, usage,
                 )
             end
             if isnothing(repair)
                 repair = find_greedy_multi_station_repair(
-                    nodes, candidate,
+                    replaced_nodes, candidate,
                     data, graph, settings, rows, usage,
                 )
             end
@@ -460,51 +471,107 @@ function find_best_insertion_into_route(
 end
 
 """
-    build_empty_routes_meeting_end_depot_requirements(data, graph)
+    find_cheapest_station_chain_between_depots(a, b, data, graph, settings)
 
-One empty route per vehicle, from its start depot, with end depots such that
-at least `v_end[n]` routes end at each depot `n`: each route ends at its start
-depot, then, while a depot needs more routes, the route closest to it among
-those ending at a depot with routes to spare is moved there (on an arc of
-`graph`). Returns `nothing` if the requirements cannot be met.
+The cheapest route from depot `a` to depot `b` that visits only charging
+stations, on arcs of `graph` (the arc `(a, b)` itself if it is in `graph`),
+or `nothing` if there is none or it is infeasible under `settings`. Depots
+may be too far apart for one charge.
 """
-function build_empty_routes_meeting_end_depot_requirements(
+function find_cheapest_station_chain_between_depots(
+    a::Int,
+    b::Int,
     data::EVRPData,
     graph::EVRPGraph,
+    settings::ProblemSettings,
+)
+    G = SimpleDiGraph{Int}(data.n_nodes)
+    for (i, j) in graph.A
+        if (
+            (
+                i == a
+                || i in data.N_charging
+            )
+            && (
+                j == b
+                || j in data.N_charging
+            )
+        )
+            add_edge!(G, i, j)
+        end
+    end
+    nodes = enumerate_paths(dijkstra_shortest_paths(G, a, Float64.(data.c)), b)
+    if (
+        isempty(nodes)
+        || !check_route_feasibility(nodes, data, settings)
+    )
+        return nothing
+    end
+    return nodes
+end
+
+"""
+    build_initial_routes_meeting_end_depot_requirements(data, chains)
+
+One route per vehicle, from its start depot and without customers, with end
+depots such that at least `v_end[n]` routes end at each depot `n`. Each
+route first ends at its start depot (the empty route). Then, while a depot
+`n` needs more routes, a route ending at a depot with routes to spare is
+sent to `n` instead, along `chains[(start depot, n)]` (see
+`find_cheapest_station_chain_between_depots`). Among the routes that can be
+sent, the one whose chain is cheapest is. Returns `nothing` if the
+requirements cannot be met.
+"""
+function build_initial_routes_meeting_end_depot_requirements(
+    data::EVRPData,
+    chains::Dict{Tuple{Int, Int}, Union{Nothing, Vector{Int}}},
 )
     starts = [
         depot
         for depot in sort(collect(keys(data.V)))
             for _ in data.V[depot]
     ]
-    ends = copy(starts)
+    routes = [[a, a] for a in starts]
     for n in data.N_depots
-        while count(==(n), ends) < get(data.v_end, n, 0)
-            movable = [
-                v
-                for v in eachindex(ends)
-                    if (
-                        ends[v] != n
-                        && count(==(ends[v]), ends) > get(data.v_end, ends[v], 0)
-                        && (
-                            starts[v] == n
-                            || (starts[v], n) in graph.A
-                        )
-                    )
-            ]
-            if isempty(movable)
+        while count((route::Vector{Int}) -> route[end] == n, routes) < get(data.v_end, n, 0)
+            best = nothing
+            for (v, route) in enumerate(routes)
+                current_end = route[end]
+                if (
+                    current_end == n
+                    || count((route2::Vector{Int}) -> route2[end] == current_end, routes) ≤ get(data.v_end, current_end, 0)
+                )
+                    continue
+                end
+                chain = (
+                    starts[v] == n
+                    ? [n, n]
+                    : chains[(starts[v], n)]
+                )
+                if isnothing(chain)
+                    continue
+                end
+                chain_cost = compute_route_travel_cost(chain, data)
+                if (
+                    isnothing(best)
+                    || chain_cost < best[1]
+                )
+                    best = (chain_cost, v, chain)
+                end
+            end
+            if isnothing(best)
                 return nothing
             end
-            v = movable[argmin([data.c[starts[v], n] for v in movable])]
-            ends[v] = n
+            (_, v, chain) = best
+            routes[v] = copy(chain)
         end
     end
-    return [[starts[v], ends[v]] for v in eachindex(starts)]
+    return routes
 end
 
 """
-    build_routes_by_regret_insertion(initial_routes, data, graph, settings,
-        rows, noise, rng, deadline)
+    build_routes_by_regret_insertion(initial_routes, chains, data, graph,
+        settings, rows, noise, rng, deadline)
 
 Insert every customer into `initial_routes` by regret-2 insertion and return
 the routes, or `nothing` if some customer cannot be inserted or `time()`
@@ -515,9 +582,16 @@ for the routes that change, and for all routes when a `:le` row's left-hand
 side rises (other routes' insertions may then exceed it). Among identical
 empty routes, only the first is a candidate: the others would tie with it and
 give a regret of 0.
+
+An empty route from depot `a` may also take a customer on a route to
+another depot `b`, built on `chains[(a, b)]` (see
+`find_cheapest_station_chain_between_depots`), as long as at least
+`v_end[a]` other routes end at `a`: customers near a depot where no vehicle
+starts can then be served by a vehicle that ends there.
 """
 function build_routes_by_regret_insertion(
     initial_routes::Vector{Vector{Int}},
+    chains::Dict{Tuple{Int, Int}, Union{Nothing, Vector{Int}}},
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
@@ -527,30 +601,66 @@ function build_routes_by_regret_insertion(
     deadline::Float64,
 )
     function recompute_best_insertions_into_route!(r::Int)
+        current = routes[r]
         is_candidate = (
-            length(routes[r]) > 2
-            || r == findfirst(==(routes[r]), routes)
+            length(current) > 2
+            || r == findfirst(==(current), routes)
         )
+        # The routes to insert into: the route itself and, for an empty route
+        # whose start depot keeps enough routes without it, the chains from
+        # its start depot to the other depots
+        bases = [current]
+        a = current[1]
+        if (
+            length(current) == 2
+            && current[2] == a
+            && count((route::Vector{Int}) -> route[end] == a, routes) > get(data.v_end, a, 0)
+        )
+            for b in data.N_depots
+                if (
+                    b != a
+                    && !isnothing(chains[(a, b)])
+                )
+                    push!(bases, chains[(a, b)])
+                end
+            end
+        end
+        current_cost = compute_route_travel_cost(current, data)
         for u in unrouted
             if !is_candidate
                 best_insertions[(u, r)] = nothing
                 continue
             end
-            insertion = find_best_insertion_into_route(
-                u, routes[r],
-                data, graph, settings, rows, usage,
-            )
-            if isnothing(insertion)
+            best = nothing
+            for base in bases
+                insertion = find_best_insertion_into_route(
+                    u, base,
+                    data, graph, settings, rows, usage,
+                    ;
+                    replaced_nodes = current,
+                )
+                if isnothing(insertion)
+                    continue
+                end
+                (increase, nodes) = insertion
+                increase += compute_route_travel_cost(base, data) - current_cost
+                if (
+                    isnothing(best)
+                    || increase < best[1]
+                )
+                    best = (increase, nodes)
+                end
+            end
+            if isnothing(best)
                 best_insertions[(u, r)] = nothing
                 continue
             end
-            (increase, nodes) = insertion
             factor = (
                 noise > 0
                 ? 1 + noise * (2 * rand(rng) - 1)
                 : 1.0
             )
-            best_insertions[(u, r)] = (increase * factor, nodes)
+            best_insertions[(u, r)] = (best[1] * factor, best[2])
         end
     end
 
@@ -624,7 +734,8 @@ function build_routes_by_regret_insertion(
             continue
         end
         recompute_best_insertions_into_route!(r)
-        # An identical empty route may now be the first of its kind
+        # An identical empty route may now be the first of its kind, or may
+        # no longer leave its start depot
         for r2 in eachindex(routes)
             if routes[r2] == old_nodes
                 recompute_best_insertions_into_route!(r2)
@@ -857,7 +968,13 @@ function run_insertion_heuristic(
         collect(rows),
         by = (row::ArcSetRow) -> (row.sense, row.rhs, sort(collect(row.arcs))),
     )
-    initial_routes = build_empty_routes_meeting_end_depot_requirements(data, graph)
+    chains = Dict{Tuple{Int, Int}, Union{Nothing, Vector{Int}}}(
+        (a, b) => find_cheapest_station_chain_between_depots(a, b, data, graph, settings)
+        for a in data.N_depots
+            for b in data.N_depots
+                if a != b
+    )
+    initial_routes = build_initial_routes_meeting_end_depot_requirements(data, chains)
     if isnothing(initial_routes)
         return nothing
     end
@@ -868,7 +985,7 @@ function run_insertion_heuristic(
             break
         end
         routes = build_routes_by_regret_insertion(
-            initial_routes,
+            initial_routes, chains,
             data, graph, settings, rows_vector,
             (start == 1 ? 0.0 : noise),
             MersenneTwister(seed + start),

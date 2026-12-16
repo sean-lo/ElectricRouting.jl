@@ -153,6 +153,32 @@ end
     @test check_solution_fits_node(paths, Set([ArcSetRow([used_arc], :ge, 1)]), no_arcs)
 end
 
+@testset "Depots too far apart for one charge" begin
+    # On 060_20_big_02, vehicles start at two depots, routes must end at the
+    # other two, and no depot can reach another on one charge: routes to the
+    # other depots go through station chains
+    far_data = read_evrptw_instance(
+        "060_20_big_02", 1;
+        multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
+    )
+    far_graph = generate_graph_from_data(far_data)
+    @test !any(
+        (a, b) in far_graph.A
+        for a in far_data.N_depots
+            for b in far_data.N_depots
+                if a != b
+    )
+    settings = ProblemSettings(use_load = true, use_time_windows = true)
+    result = run_insertion_heuristic(far_data, far_graph, settings; n_starts = 1)
+    @test !isnothing(result)
+    (_, paths) = result
+    (valid, _, _) = check_solution_feasibility(
+        paths, far_data;
+        use_load = true, use_time_windows = true,
+    )
+    @test valid
+end
+
 @testset "Time limit" begin
     settings = build_settings(; nonlinear = false, use_time_windows = true, use_load = true)
     @test isnothing(run_insertion_heuristic(data, graph, settings; time_limit = 0.0))
