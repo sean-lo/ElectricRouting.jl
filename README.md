@@ -18,9 +18,9 @@ Please cite this paper as:
 
 ## Usage
 
-1) Create an instance `data::EVRPData` (found in `src/utils.jl`), either:
+1) Create an instance `data::EVRPData` (found in `src/utils_core.jl`), either:
 - by reading an instance from [Desaulniers et al (2016)](https://pubsonline.informs.org/doi/10.1287/opre.2016.1535) via `read_evrptw_instance()` in `src/read_evrptw_data.jl`,
-- or via `generate_instance()` in `src/utils.jl`.
+- or via `generate_instance()` in `src/instance_generation.jl`.
 2) Create a graph `graph::EVRPGraph` from the problem instance using `generate_graph_from_data()`.
 3) Implement column generation on the set-partitioning formulation, augmented with *ng*-routes and subset-row cuts, via the function `solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts()` (found in `src/path_formulation.jl`)
 
