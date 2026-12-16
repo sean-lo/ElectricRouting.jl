@@ -53,7 +53,7 @@ get_label_priority_key(p::NPathLabel) = (
     p.nodes,
 )
 
-const NPATH_VKEY_TYPE = Tuple{
+const NPATH_PRIORITY_KEY_TYPE = Tuple{
     Float64,
     Float64,
     Float64,
@@ -177,14 +177,14 @@ function compute_new_npath(
 end
 
 """
-    npath_dominates(p1, p2, settings, cuts)
+    check_npath_dominates(p1, p2, settings, cuts)
 
 Whether `p1` dominates `p2` (both at the same node): no larger reduced cost
 (cut-aware), load and ng-route memory, and f₁ ≤ f₂ wherever f₂ is defined
 (condition (25) of Nafstad et al. 2025, `check_PWL_dominates`). Cheaper tests come
 first.
 """
-function npath_dominates(
+function check_npath_dominates(
     p1::NPathLabel,
     p2::NPathLabel,
     settings::ProblemSettings,
@@ -260,7 +260,7 @@ function check_label_dominates(
     p1::NPathLabel,
     p2::NPathLabel,
 )
-    return npath_dominates(p1, p2, ext.settings, ext.cuts)
+    return check_npath_dominates(p1, p2, ext.settings, ext.cuts)
 end
 
 function check_keep_extending(
@@ -304,7 +304,7 @@ function generate_npath_labels_from_node(
     )
     unexplored_states = initialize_unexplored_states(
         pricing_exploration_method,
-        NPATH_VKEY_TYPE, NPathLabel,
+        NPATH_PRIORITY_KEY_TYPE, NPathLabel,
     )
 
     p = create_new_npath_label(starting_node, data; n_cuts = count_cuts(cuts))
@@ -324,7 +324,7 @@ function generate_npath_labels_from_node(
 end
 
 """
-    generate_npath_labels_all(data, graph, modified_costs, G, settings,
+    generate_all_npath_labels(data, graph, modified_costs, G, settings,
         ng_neighborhoods, cuts; ...)
 
 Monodirectional labeling from every start depot (`get_start_depots`): the
@@ -333,7 +333,7 @@ time taken, labels)` with `labels[start_depot][end_depot]` the nondominated
 labels of complete routes; the empty route at a depot has nodes
 `[depot, depot]`.
 """
-function generate_npath_labels_all(
+function generate_all_npath_labels(
     data::EVRPData,
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
@@ -415,7 +415,7 @@ function get_negative_npath_labels(
 end
 
 """
-    npath_charging_targets(nodes, data, G)
+    compute_npath_charging_targets(nodes, data, G)
 
 A feasible charging schedule for the route `nodes`, as the state of charge
 to leave each station with (`NaN` at other positions). Replays the forward
@@ -428,7 +428,7 @@ targets, and not at all at a station reached with more, starting from a full
 battery at time α of the start depot, then meets every time window (see
 `convert_npath_label_to_path`).
 """
-function npath_charging_targets(
+function compute_npath_charging_targets(
     nodes::Vector{Int},
     data::EVRPData,
     G::PiecewiseLinearFunction,
@@ -486,7 +486,7 @@ end
     convert_npath_label_to_path(path_label::NPathLabel, data, settings)
 
 Converts an `NPathLabel` into a `Path`, with the charging schedule of
-`npath_charging_targets`: start at the start depot at time α with a full
+`compute_npath_charging_targets`: start at the start depot at time α with a full
 battery, wait for time windows, and at each station charge up to the target
 if below it. By induction along the route, this schedule is never later and
 never has less charge than the one the targets come from, so it is feasible.
@@ -498,7 +498,7 @@ function convert_npath_label_to_path(
 )
     nodes = path_label.nodes
     G = PiecewiseLinearFunction(invert(settings.charging_function), data.B)
-    targets = npath_charging_targets(nodes, data, G)
+    targets = compute_npath_charging_targets(nodes, data, G)
 
     p = Path(
         subpaths = Subpath[],
@@ -620,7 +620,7 @@ function solve_pricing_problem(
     cuts = prepare_cuts(λ, data.n_nodes)
     G = PiecewiseLinearFunction(invert(settings.charging_function), data.B)
 
-    (timed_out, path_labels_time, path_labels) = generate_npath_labels_all(
+    (timed_out, path_labels_time, path_labels) = generate_all_npath_labels(
         data, graph, modified_costs, G,
         settings, ng_neighborhoods, cuts,
         ;
@@ -656,14 +656,14 @@ function solve_pricing_problem(
 end
 
 """
-    npath_earliest_arrival(f, data, i, j)
+    compute_npath_earliest_arrival(f, data, i, j)
 
 Earliest time at `j` (with any state of charge) after leaving `i` with
 earliest departure function `f`: f(0) of the label extended along `(i, j)`,
 since charging at `j` does not change the earliest time. `Inf` if the arc is
 infeasible.
 """
-@inline function npath_earliest_arrival(
+@inline function compute_npath_earliest_arrival(
     f::PiecewiseLinearFunction,
     data::EVRPData,
     i::Int,
@@ -758,7 +758,7 @@ function merge_npath_labels(
                 best_cost = 0.0
                 best_b = nothing
                 for j in successors
-                    arrival = npath_earliest_arrival(p.f, data, i, j)
+                    arrival = compute_npath_earliest_arrival(p.f, data, i, j)
                     if arrival == Inf
                         continue
                     end

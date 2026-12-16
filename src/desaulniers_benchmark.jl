@@ -63,7 +63,7 @@ get_label_priority_key(p::BPathLabel) = (
     p.nodes,
 )
 
-const BPATH_VKEY_TYPE = Tuple{
+const BPATH_PRIORITY_KEY_TYPE = Tuple{
     Float64,
     Float64,
     Float64,
@@ -278,14 +278,14 @@ function compute_new_bpath(
 end
 
 """
-    bpath_dominates(p1, p2, settings, cuts)
+    check_bpath_dominates(p1, p2, settings, cuts)
 
 Whether `p1` dominates `p2` (both at the same node): no larger reduced cost
 (cut-aware), load and ng-route memory, and no larger T^tMin, T^tMin + T^rtMax
 and T^tMin + T^rtMax - T^tMax (Desaulniers et al. 2016, Section 4.1.2).
 Cheaper tests come first.
 """
-function bpath_dominates(
+function check_bpath_dominates(
     p1::BPathLabel,
     p2::BPathLabel,
     settings::ProblemSettings,
@@ -371,7 +371,7 @@ function check_label_dominates(
     p1::BPathLabel,
     p2::BPathLabel,
 )
-    return bpath_dominates(p1, p2, ext.settings, ext.cuts)
+    return check_bpath_dominates(p1, p2, ext.settings, ext.cuts)
 end
 
 function check_keep_extending(
@@ -414,7 +414,7 @@ function generate_bpath_labels_from_node(
     )
     unexplored_states = initialize_unexplored_states(
         pricing_exploration_method,
-        BPATH_VKEY_TYPE, BPathLabel,
+        BPATH_PRIORITY_KEY_TYPE, BPathLabel,
     )
 
     p = create_new_bpath_label(starting_node, data; n_cuts = count_cuts(cuts))
@@ -434,7 +434,7 @@ function generate_bpath_labels_from_node(
 end
 
 """
-    generate_bpath_labels_all(data, graph, modified_costs, settings,
+    generate_all_bpath_labels(data, graph, modified_costs, settings,
         ng_neighborhoods, cuts; ...)
 
 Monodirectional labeling from every start depot (`get_start_depots`): the
@@ -443,7 +443,7 @@ time taken, labels)` with `labels[start_depot][end_depot]` the nondominated
 labels of complete routes; the empty route at a depot has nodes
 `[depot, depot]`.
 """
-function generate_bpath_labels_all(
+function generate_all_bpath_labels(
     data::EVRPData,
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
@@ -680,7 +680,7 @@ function solve_pricing_problem(
 
     cuts = prepare_cuts(λ, data.n_nodes)
 
-    (timed_out, path_labels_time, path_labels) = generate_bpath_labels_all(
+    (timed_out, path_labels_time, path_labels) = generate_all_bpath_labels(
         data, graph, modified_costs,
         settings, ng_neighborhoods, cuts,
         ;
@@ -716,7 +716,7 @@ function solve_pricing_problem(
 end
 
 """
-    bpath_merge_feasible(tc, b::BPathLabel, data, j)
+    check_bpath_merge_feasible(tc, b::BPathLabel, data, j)
 
 Time and charge conditions (10d) and (10e) of Desaulniers et al. (2016) for
 joining, at node `j`, a forward label extended to `j` (resources `tc`, from
@@ -725,7 +725,7 @@ In original time, `b` has W^tMin = -`b.time_mincharge`, W^tMax =
 -`b.time_maxcharge` and W^rtMax = `b.time_maxrecharge`; Z is the minimum
 recharging time to add so that the battery suffices along the whole route.
 """
-@inline function bpath_merge_feasible(
+@inline function check_bpath_merge_feasible(
     tc::NamedTuple,
     b::BPathLabel,
     data::EVRPData,
@@ -760,7 +760,7 @@ routes from a start depot to an end depot. A backward label at `j` includes
 at the arc where its forward labels pass `time_threshold` (or at its last
 arc), so each route is found once. Forward labels beyond the threshold were
 not extended and take no part. The time and charge test is
-`bpath_merge_feasible`.
+`check_bpath_merge_feasible`.
 
 Returns the minimum reduced cost of the routes from each start depot (at
 most 0, the empty route), over all joined routes, and, for each forward
@@ -872,7 +872,7 @@ function merge_bpath_labels(
                             if cost ≥ best_cost
                                 continue
                             end
-                            if !bpath_merge_feasible(tc, b, data, j)
+                            if !check_bpath_merge_feasible(tc, b, data, j)
                                 continue
                             end
                             best_cost = cost

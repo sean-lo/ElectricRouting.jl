@@ -3,7 +3,7 @@
 
 using Test
 using ElectricRouting
-using ElectricRouting: create_new_npath_label, compute_new_npath, npath_dominates,
+using ElectricRouting: create_new_npath_label, compute_new_npath, check_npath_dominates,
     convert_npath_label_to_path, NoCuts, reverse_data, reflect_charging_time,
     compute_min_join_time
 
@@ -115,16 +115,16 @@ end
     @testset "dominance" begin
         data = instance(base.T)
         p1 = npath_label(nodes[1:3], data, G, settings)
-        @test npath_dominates(p1, p1, settings, NoCuts())
+        @test check_npath_dominates(p1, p1, settings, NoCuts())
         # Arriving later at r, with the same charge, is dominated
         t_late = copy(t)
         t_late[1, r] += 500
         data_late = ElectricRouting.EVRPData(data; t = t_late)
         p2 = npath_label(nodes[1:3], data_late, G, settings)
-        @test npath_dominates(p1, p2, settings, NoCuts())
-        @test !npath_dominates(p2, p1, settings, NoCuts())
+        @test check_npath_dominates(p1, p2, settings, NoCuts())
+        @test !check_npath_dominates(p2, p1, settings, NoCuts())
         # A higher cost is not compensated by an earlier time
         p1.cost = 1.0
-        @test !npath_dominates(p1, p2, settings, NoCuts())
+        @test !check_npath_dominates(p1, p2, settings, NoCuts())
     end
 end

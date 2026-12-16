@@ -53,7 +53,7 @@ get_label_priority_key(s::SubpathLabel) = (
     s.nodes, 
 )
 
-const SUBPATH_VKEY_TYPE = Tuple{
+const SUBPATH_PRIORITY_KEY_TYPE = Tuple{
     Float64,
     Int,
     Int,
@@ -112,7 +112,7 @@ get_label_priority_key(p::PPathLabel) = (
     p.nodes,
 )
 
-const PPATH_VKEY_TYPE = Tuple{
+const PPATH_PRIORITY_KEY_TYPE = Tuple{
     Float64, 
     Float64, 
     Float64, 
@@ -399,7 +399,7 @@ function generate_subpath_labels_from_node(
     )
     unexplored_states = initialize_unexplored_states(
         pricing_exploration_method,
-        SUBPATH_VKEY_TYPE, SubpathLabel,
+        SUBPATH_PRIORITY_KEY_TYPE, SubpathLabel,
     )
 
     s = create_new_subpath_label(
@@ -828,7 +828,7 @@ function generate_path_labels_from_node(
     )
     unexplored_states = initialize_unexplored_states(
         pricing_exploration_method,
-        PPATH_VKEY_TYPE, PPathLabel,
+        PPATH_PRIORITY_KEY_TYPE, PPathLabel,
     )
 
     p = create_new_path_label(
