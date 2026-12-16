@@ -700,7 +700,11 @@ function compute_path_modified_cost(
 )
     reduced_cost = 0.0
     for s in p.subpaths
-        reduced_cost += compute_subpath_modified_cost(data, s, κ, μ, ν, verbose = verbose)
+        reduced_cost += compute_subpath_modified_cost(
+            data, s,
+            κ, μ, ν,
+            verbose = verbose,
+        )
     end
 
     if verbose
@@ -722,7 +726,11 @@ function compute_path_modified_cost(
 )
     reduced_cost = 0.0
     for s in p.subpaths
-        reduced_cost += compute_subpath_modified_cost(data, s, κ, μ, ν, verbose = verbose)
+        reduced_cost += compute_subpath_modified_cost(
+            data, s,
+            κ, μ, ν,
+            verbose = verbose,
+        )
     end
     SR3_costs = sum(
         [val * compute_SR3_coefficient(p, S)
@@ -939,7 +947,10 @@ function generate_locations(
                 end
             end
             if !accepted
-                error("Customer $i: no location found in $max_draws draws with customer_spread = $customer_spread.")
+                error(
+                    "Customer $i: no location found in $max_draws draws "
+                    * "with customer_spread = $customer_spread."
+                )
             end
         end
         return coords
@@ -951,7 +962,11 @@ function generate_locations(
         (a, b) = get_rectangle_dimensions(n_depots)
         depot_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
     elseif depot_pattern == "circular_packing"
-        depot_coords = read_circle_packing_coords(n_depots, xmin, xmax, ymin, ymax, data_dir = data_dir)
+        depot_coords = read_circle_packing_coords(
+            n_depots,
+            xmin, xmax, ymin, ymax,
+            data_dir = data_dir,
+        )
     end
     if separate_source_sink
         depot_coords = hcat(depot_coords, depot_coords)
@@ -966,9 +981,14 @@ function generate_locations(
         a = Int(xmax - xmin + 1)
         b = Int(ymax - ymin + 1)
         charging_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
-        charging_coords = hcat(setdiff(eachcol(charging_coords), [[xmin, ymin], [xmin, ymax], [xmax, ymin], [xmax, ymax]])...)
+        corner_coords = [[xmin, ymin], [xmin, ymax], [xmax, ymin], [xmax, ymax]]
+        charging_coords = hcat(setdiff(eachcol(charging_coords), corner_coords)...)
     elseif charging_pattern == "circular_packing"
-        charging_coords = read_circle_packing_coords(n_depots, xmin, xmax, ymin, ymax, data_dir = data_dir)
+        charging_coords = read_circle_packing_coords(
+            n_depots,
+            xmin, xmax, ymin, ymax,
+            data_dir = data_dir,
+        )
     end
 
     if customer_pattern == "random_box"
@@ -977,7 +997,12 @@ function generate_locations(
             hcat(depot_coords, charging_coords),
         )
     elseif customer_pattern == "random_uniform_polar"
-        customer_coords = sample_polar_coords(n_customers, seed, xmin, xmax, ymin, ymax, customer_spread)
+        customer_coords = sample_polar_coords(
+            n_customers,
+            seed,
+            xmin, xmax, ymin, ymax,
+            customer_spread,
+        )
     end
 
     customer_coords .*= pr
@@ -1075,7 +1100,11 @@ function generate_instance(
     )
 
     if vehicle_locations == "random"
-        start_depots = StatsBase.sample(MersenneTwister(seeds[4]), N_depots, n_vehicles, replace = true)
+        start_depots = StatsBase.sample(
+            MersenneTwister(seeds[4]),
+            N_depots, n_vehicles,
+            replace = true,
+        )
         V = Dict(i => findall((x::Int) -> x == i, start_depots) for i in N_depots)
         v_start = Dict(i => length(V[i]) for i in N_depots)
         v_end  = Dict(i => 1 for i in N_depots)
@@ -1207,7 +1236,10 @@ function write_instance_evrptw_format(
     depot_df[!, :ServiceTime] .= 0
 
     charging_df = DataFrame()
-    charging_df[!, :StringID] = ["S$(i-data.n_customers-data.n_depots)" for i in data.N_charging]
+    charging_df[!, :StringID] = [
+        "S$(i-data.n_customers-data.n_depots)"
+        for i in data.N_charging
+    ]
     charging_df[!, :Type] = ["f" for i in data.N_charging]
     charging_coords = Int.(floor.(data.charging_coords))'
     charging_df[!, :x] .= charging_coords[:,1]
@@ -1296,8 +1328,16 @@ pruned.
 """
 function compute_return_bounds(G::SimpleDiGraph{Int}, data::EVRPData)
     G_reverse = reverse(G)
-    min_t = dijkstra_shortest_paths(G_reverse, collect(data.N_depots), permutedims(Float64.(data.t))).dists
-    min_q = dijkstra_shortest_paths(G_reverse, collect(data.N_depots_charging), permutedims(Float64.(data.q))).dists
+    min_t = dijkstra_shortest_paths(
+        G_reverse,
+        collect(data.N_depots),
+        permutedims(Float64.(data.t)),
+    ).dists
+    min_q = dijkstra_shortest_paths(
+        G_reverse,
+        collect(data.N_depots_charging),
+        permutedims(Float64.(data.q)),
+    ).dists
     return (min_t, min_q)
 end
 
@@ -1356,7 +1396,10 @@ function generate_graph_from_data(
             continue
         end
         if sparse
-            threshold_prob = (sparse_linear_max_q - data.q[i,j]) / (sparse_linear_max_q - sparse_linear_min_q)
+            threshold_prob = (
+                (sparse_linear_max_q - data.q[i,j])
+                / (sparse_linear_max_q - sparse_linear_min_q)
+            )
             if rand() < threshold_prob
                 push!(A, (i, j))
             elseif !(
@@ -1425,9 +1468,11 @@ function create_pruned_edges(
     N_customers_charging = union(data.N_customers, data.N_charging)
     for node in N_customers_charging
         # sortperm gives positions in N_customers_charging, not node indices
-        closest_nodes = N_customers_charging[sortperm(modified_costs[node, N_customers_charging])[1:k+1]]
+        closest_positions = sortperm(modified_costs[node, N_customers_charging])[1:k+1]
+        closest_nodes = N_customers_charging[closest_positions]
         union!(A, [(node, i) for i in closest_nodes])
-        closest_nodes = N_customers_charging[sortperm(modified_costs[N_customers_charging, node])[1:k+1]]
+        closest_positions = sortperm(modified_costs[N_customers_charging, node])[1:k+1]
+        closest_nodes = N_customers_charging[closest_positions]
         union!(A, [(i, node) for i in closest_nodes])
     end
 
@@ -1467,14 +1512,19 @@ function generate_time_windows(
     end
     Random.seed!(seed)
     if time_windows_min_width < time_windows_max_width
-        time_window_dist = Uniform(time_windows_min_width * (T_end - T_start), time_windows_max_width * (T_end - T_start))
+        time_window_dist = Uniform(
+            time_windows_min_width * (T_end - T_start),
+            time_windows_max_width * (T_end - T_start),
+        )
         time_window_widths = Int.(round.(rand(time_window_dist, n_customers)))
     else
         time_window_widths = Int.(round.(time_windows_min_width * (T_end - T_start)))
     end
     time_window_posdist = Uniform(0.0, 1.0)
     time_window_pos = rand(time_window_posdist, n_customers)
-    α = T_start .+ Int.(round.(time_window_pos .* ((T_end - T_start) .- time_window_widths)))
+    α = T_start .+ Int.(round.(
+        time_window_pos .* ((T_end - T_start) .- time_window_widths)
+    ))
     β = α .+ time_window_widths
 
     return (α, β)
@@ -1549,7 +1599,8 @@ function compute_ngroute_neighborhoods(
     end
     neighborhoods = falses(data.n_nodes, data.n_nodes)
     for i in data.N_customers
-        neighborhoods[sortperm(data.c[i, data.N_customers])[1:ngroute_neighborhood_size], i] .= true
+        customers_by_distance = sortperm(data.c[i, data.N_customers])
+        neighborhoods[customers_by_distance[1:ngroute_neighborhood_size], i] .= true
         # do not include any charging stations / depots in the neighborhoods of customers,
         # since there is no limit on repeat visits to charging stations / depots
     end
@@ -1559,7 +1610,11 @@ function compute_ngroute_neighborhoods(
     end
     for i in data.N_charging
         neighborhoods[i,i] = true
-        neighborhoods[sortperm(data.c[i, data.N_customers])[1:ngroute_neighborhood_charging_size], i] .= true
+        customers_by_distance = sortperm(data.c[i, data.N_customers])
+        neighborhoods[
+            customers_by_distance[1:ngroute_neighborhood_charging_size],
+            i,
+        ] .= true
     end
     return neighborhoods
 end
@@ -1989,7 +2044,11 @@ function run_label_setting!(
 
         current_node = get_current_node_of_label(ext, current_label)
         for successor in get_label_successors(ext, current_node, current_label)
-            (feasible, new_label) = extend_label(ext, current_label, current_node, successor)
+            (feasible, new_label) = extend_label(
+                ext,
+                current_label,
+                current_node, successor,
+            )
             if !feasible
                 continue
             end
