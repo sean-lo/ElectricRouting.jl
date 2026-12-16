@@ -525,17 +525,6 @@ Base.@kwdef struct CGOptions
     max_iters::Float64 = Inf
 end
 
-function add_message!(
-    printlist::Vector{String}, 
-    message::String, 
-    verbose::Bool,
-)
-    push!(printlist, message)
-    if verbose
-        print(message)
-    end
-end
-
 function compute_subpath_cost(
     data::EVRPData,
     s::Subpath,
@@ -571,6 +560,25 @@ function compute_path_cost(
     end
     
     return subpath_costs
+end
+
+function compute_arc_modified_costs(
+    data::EVRPData,
+    κ::Dict{Int, Float64},
+    μ::Dict{Int, Float64},
+    ν::Vector{Float64},
+    ;
+)
+    modified_costs = data.travel_cost_coeff * Float64.(copy(data.c))
+    for j in data.N_customers
+        modified_costs[:,j] .-= ν[j]
+    end
+    for i in data.N_depots
+        modified_costs[i,:] .-= κ[i]
+        modified_costs[:,i] .-= μ[i]
+    end
+
+    return modified_costs
 end
 
 """
@@ -730,21 +738,13 @@ function prune_graph(
     return EVRPGraph(G, A, compute_return_bounds(G, data)...)
 end
 
-function compute_arc_modified_costs(
-    data::EVRPData,
-    κ::Dict{Int, Float64},
-    μ::Dict{Int, Float64},
-    ν::Vector{Float64},
-    ;
+function add_message!(
+    printlist::Vector{String}, 
+    message::String, 
+    verbose::Bool,
 )
-    modified_costs = data.travel_cost_coeff * Float64.(copy(data.c))
-    for j in data.N_customers
-        modified_costs[:,j] .-= ν[j]
+    push!(printlist, message)
+    if verbose
+        print(message)
     end
-    for i in data.N_depots
-        modified_costs[i,:] .-= κ[i]
-        modified_costs[:,i] .-= μ[i]
-    end
-
-    return modified_costs
 end

@@ -19,7 +19,7 @@
 # so the cut remains valid). The paper found that also checking the battery
 # found few more cuts at a much higher cost.
 #
-# Needs utils.jl only.
+# Needs utils_core.jl only.
 
 "Least violation, `2 −` inflow, of a 2-path cut to separate."
 const TWO_PATH_VIOLATION_TOL = 1e-3

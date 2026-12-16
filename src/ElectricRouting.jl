@@ -10,7 +10,7 @@ The source files can still be `include`d directly, in the order below.
 """
 module ElectricRouting
 
-include("utils.jl")
+include("utils_core.jl")
 include("utils_labeling.jl")
 include("nonlinear_charging.jl")
 include("read_evrptw_data.jl")
