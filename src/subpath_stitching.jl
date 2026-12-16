@@ -31,11 +31,11 @@ function Base.show(io::IO, s::SubpathLabel)
         s.nodes, 
         s.time_taken, s.time_end_earliest, s.time_start_latest, 
         s.charge_taken, s.load, 
-        findall(x -> x == 1, s.ng_fset), 
-        findall(x -> x == 1, s.ng_bset),
-        findall(x -> x == 1, s.ng_residue),
-        findall(x -> x == 1, s.cut_flabels),
-        findall(x -> x == 1, s.cut_blabels),
+        findall((x::Bool) -> x == 1, s.ng_fset), 
+        findall((x::Bool) -> x == 1, s.ng_bset),
+        findall((x::Bool) -> x == 1, s.ng_residue),
+        findall((x::Bool) -> x == 1, s.cut_flabels),
+        findall((x::Bool) -> x == 1, s.cut_blabels),
     )
 end
 
@@ -95,8 +95,8 @@ function Base.show(io::IO, p::PPathLabel)
         p.charge_end_max,
         p.load,
         [s.nodes for s in p.subpaths],
-        findall(x -> x == 1, p.ng_fset),
-        findall(x -> x == 1, p.cut_flabels)
+        findall((x::Bool) -> x == 1, p.ng_fset),
+        findall((x::Bool) -> x == 1, p.cut_flabels),
     )
 end
 
@@ -158,7 +158,7 @@ end
 function update_subpath_ngroute!(
     new_subpath::SubpathLabel,
     next_node::Int,
-    ng_neighborhoods::BitMatrix
+    ng_neighborhoods::BitMatrix,
 )
     # update forward ng-set
     update_ngroute_fset!(new_subpath, next_node, ng_neighborhoods)
@@ -334,16 +334,48 @@ struct SubpathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     cuts::C
 end
 
-get_label_successors(ext::SubpathExtension, node::Int, ::SubpathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
-
-extend_label(ext::SubpathExtension, s::SubpathLabel, node::Int, next_node::Int) = compute_new_subpath(
-    s, ext.data, ext.graph, ext.modified_costs, node, next_node,
-    ext.settings, ext.ng_neighborhoods, ext.cuts,
+function get_label_successors(
+    ext::SubpathExtension,
+    node::Int,
+    ::SubpathLabel,
 )
+    return (
+        j
+        for j in outneighbors(ext.graph.G, node)
+            if j != node
+    )
+end
 
-check_label_dominates(ext::SubpathExtension, s1::SubpathLabel, s2::SubpathLabel) = subpath_dominates(s1, s2, ext.settings, ext.cuts)
+function extend_label(
+    ext::SubpathExtension,
+    s::SubpathLabel,
+    node::Int,
+    next_node::Int,
+)
+    return compute_new_subpath(
+        s,
+        ext.data, ext.graph,
+        ext.modified_costs,
+        node, next_node,
+        ext.settings, ext.ng_neighborhoods, ext.cuts,
+    )
+end
 
-check_keep_extending(ext::SubpathExtension, node::Int, ::SubpathLabel) = node in ext.data.N_customers
+function check_label_dominates(
+    ext::SubpathExtension,
+    s1::SubpathLabel,
+    s2::SubpathLabel,
+)
+    return subpath_dominates(s1, s2, ext.settings, ext.cuts)
+end
+
+function check_keep_extending(
+    ext::SubpathExtension,
+    node::Int,
+    ::SubpathLabel,
+)
+    return node in ext.data.N_customers
+end
 
 function generate_subpath_labels_from_node(
     data::EVRPData,
@@ -365,7 +397,10 @@ function generate_subpath_labels_from_node(
         current_node => SubpathLabel[]
         for current_node in data.N_nodes
     )
-    unexplored_states = initialize_unexplored_states(pricing_exploration_method, SUBPATH_VKEY_TYPE, SubpathLabel)
+    unexplored_states = initialize_unexplored_states(
+        pricing_exploration_method,
+        SUBPATH_VKEY_TYPE, SubpathLabel,
+    )
 
     s = create_new_subpath_label(
         starting_node,
@@ -392,14 +427,18 @@ function generate_subpath_labels_from_node(
     end
 
     ## Remove empty initial subpath
-    filter!(s -> length(s.nodes) > 1, subpath_labels[starting_node])
+    filter!(
+        (s::SubpathLabel) -> length(s.nodes) > 1,
+        subpath_labels[starting_node],
+    )
 
     return (false, subpath_labels)
 
 end
 
 """
-    generate_subpath_labels_all(data, graph, modified_costs, settings, ng_neighborhoods, cuts; ...)
+    generate_subpath_labels_all(data, graph, modified_costs, settings,
+        ng_neighborhoods, cuts; ...)
 
 Subpath labeling from the start depots (`get_start_depots`) and from every
 charging station that a subpath reaches, as `(timed_out, time taken,
@@ -435,7 +474,10 @@ function generate_subpath_labels_all(
     queued = Set(queue)
     while !isempty(queue)
         starting_node = popfirst!(queue)
-        (timed_out, all_subpath_labels[starting_node]) = generate_subpath_labels_from_node(
+        (
+            timed_out,
+            all_subpath_labels[starting_node],
+        ) = generate_subpath_labels_from_node(
             data,
             graph,
             modified_costs,
@@ -451,7 +493,10 @@ function generate_subpath_labels_all(
             return (true, time() - start_time, all_subpath_labels)
         end
         for station in data.N_charging
-            if !(station in queued) && !isempty(all_subpath_labels[starting_node][station])
+            if (
+                !(station in queued)
+                && !isempty(all_subpath_labels[starting_node][station])
+            )
                 push!(queue, station)
                 push!(queued, station)
             end
@@ -533,8 +578,6 @@ function compute_new_path(
     settings::ProblemSettings,
     cuts::CutFamily,
 )
-    # @debug "Computing new path with: path = $current_path, subpath = $s"
-
     # Time windows feasibility
     if settings.use_time_windows
         # time_end_earliest
@@ -543,19 +586,18 @@ function compute_new_path(
             current_path.charge_end_max, # BendMax{p}
             s.charge_taken, # B(s)
         )
-        # @debug "  charging_duration_min = $charging_duration_min"
 
-        if current_path.time_end_earliest + charging_duration_min > s.time_start_latest + TIME_CHARGE_TOL
-            # @debug "  Infeasible extension from node $current_node to node $next_node (time windows): $(current_path.time_end_earliest), $charging_duration_min, $(s.time_start_latest)"
+        if (
+            current_path.time_end_earliest + charging_duration_min
+            > s.time_start_latest + TIME_CHARGE_TOL
+        )
             return (false, current_path)
         end
         new_time_end_earliest = max(
             s.time_end_earliest,
             s.time_taken + current_path.time_end_earliest + charging_duration_min,
         )
-        # @debug "  new_time_end_earliest = $new_time_end_earliest"
         if new_time_end_earliest + graph.min_t[next_node] > data.T + TIME_CHARGE_TOL
-            # @debug "  Infeasible extension from node $current_node to node $next_node (time boundary): $(new_time_end_earliest), $(graph.min_t[next_node]), $(data.T)"
             return (false, current_path)
         end
 
@@ -576,9 +618,7 @@ function compute_new_path(
                 s.charge_taken
             ),
         )
-        # @debug "  charge_end_max_before_subpath = $charge_end_max_before_subpath"
         new_charge_end_max = charge_end_max_before_subpath - s.charge_taken
-        # @debug "  new_charge_end_max = $new_charge_end_max"
     else
         # time_end_earliest
         charging_duration_min = compute_charging_duration(
@@ -586,12 +626,13 @@ function compute_new_path(
             current_path.charge_end_max,
             s.charge_taken,
         )
-        # @debug "  charging_duration_min = $charging_duration_min"
-        new_time_end_earliest = s.time_taken + current_path.time_end_earliest + charging_duration_min
+        new_time_end_earliest = (
+            s.time_taken
+            + current_path.time_end_earliest
+            + charging_duration_min
+        )
 
-        # @debug "  new_time_end_earliest = $new_time_end_earliest"
         if new_time_end_earliest + graph.min_t[next_node] > data.T + TIME_CHARGE_TOL
-            # @debug "  Infeasible extension from node $current_node to node $next_node (time boundary): $(new_time_end_earliest), $(graph.min_t[next_node]), $(data.T)"
             return (false, current_path)
         end
         # charge_end_max 
@@ -599,7 +640,6 @@ function compute_new_path(
             0, 
             current_path.charge_end_max - s.charge_taken,
         )
-        # @debug "  charge_end_max = $charge_end_max"
         # charge_end_max 
         charge_end_max_before_subpath = min(
             max(
@@ -608,15 +648,12 @@ function compute_new_path(
             ),
             data.B,
         )
-        # @debug "  charge_end_max_before_subpath = $charge_end_max_before_subpath"
     end
 
     # load feasibility
     if settings.use_load
         new_load = current_path.load + s.load
-        # @debug "  current_path.load  = $(current_path.load), s.load = $(s.load), new_load = $new_load"
         if new_load > data.C
-            # @debug "  Infeasible extension from node $current_node to node $next_node (load): $(new_load), $(data.C)"
             return (false, current_path)
         end
     end
@@ -630,7 +667,6 @@ function compute_new_path(
         s.ng_bset,
     )
     if !feasible
-        # @debug "  Infeasible extension from node $current_node to node $next_node (ng-route): $(current_path.ng_fset), $(s.ng_bset)"
         return (false, current_path)
     end
 
@@ -679,13 +715,14 @@ function ppath_dominates(
     # Time resources comparison (time and charge)
 
     if (
-        p1.time_end_earliest 
+        p1.time_end_earliest
         + compute_charging_duration(
             settings.charging_function,
             p1.charge_end_max,
             p2.charge_end_max,
         )
-    ) > p2.time_end_earliest + TIME_CHARGE_TOL
+        > p2.time_end_earliest + TIME_CHARGE_TOL
+    )
         return false
     end
     
@@ -726,15 +763,43 @@ get_label_successors(ext::PPathExtension, node::Int, ::PPathLabel) = (
     for s in ext.subpath_labels[node][next_node]
 )
 
-get_successor_node(::PPathExtension, (next_node, _)::Tuple{Int, SubpathLabel}) = next_node
-
-extend_label(ext::PPathExtension, p::PPathLabel, node::Int, (next_node, s)::Tuple{Int, SubpathLabel}) = compute_new_path(
-    p, ext.data, ext.graph, node, next_node, s, ext.settings, ext.cuts,
+function get_successor_node(
+    ::PPathExtension,
+    (next_node, _)::Tuple{Int, SubpathLabel},
 )
+    return next_node
+end
 
-check_label_dominates(ext::PPathExtension, p1::PPathLabel, p2::PPathLabel) = ppath_dominates(p1, p2, ext.settings, ext.cuts)
+function extend_label(
+    ext::PPathExtension,
+    p::PPathLabel,
+    node::Int,
+    (next_node, s)::Tuple{Int, SubpathLabel},
+)
+    return compute_new_path(
+        p,
+        ext.data, ext.graph,
+        node, next_node,
+        s,
+        ext.settings, ext.cuts,
+    )
+end
 
-check_keep_extending(ext::PPathExtension, node::Int, ::PPathLabel) = node in ext.data.N_charging
+function check_label_dominates(
+    ext::PPathExtension,
+    p1::PPathLabel,
+    p2::PPathLabel,
+)
+    return ppath_dominates(p1, p2, ext.settings, ext.cuts)
+end
+
+function check_keep_extending(
+    ext::PPathExtension,
+    node::Int,
+    ::PPathLabel,
+)
+    return node in ext.data.N_charging
+end
 
 function generate_path_labels_from_node(
     data::EVRPData, 
@@ -761,7 +826,10 @@ function generate_path_labels_from_node(
         current_node => PPathLabel[]
         for current_node in data.N_depots_charging
     )
-    unexplored_states = initialize_unexplored_states(pricing_exploration_method, PPATH_VKEY_TYPE, PPathLabel)
+    unexplored_states = initialize_unexplored_states(
+        pricing_exploration_method,
+        PPATH_VKEY_TYPE, PPathLabel,
+    )
 
     p = create_new_path_label(
         starting_node,
@@ -833,8 +901,9 @@ end
 
 function get_negative_path_labels_from_path_labels(
     path_labels::Dict{
-        Int, Dict{
-            Int, 
+        Int,
+        Dict{
+            Int,
             Vector{PPathLabel},
         },
     },
@@ -844,7 +913,7 @@ function get_negative_path_labels_from_path_labels(
         for (k, v) in pairs(path_labels)
         for (k_, v_) in pairs(v)
         for path_label in v_
-        if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
+            if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
     ]
 end
 
@@ -898,7 +967,10 @@ function convert_path_label_to_path(
             starting_time = prev_time,
             starting_charge = prev_charge,
             current_node = current_node,
-            arcs = collect(zip(subpath_label.nodes[1:end-1], subpath_label.nodes[2:end])),
+            arcs = collect(zip(
+                subpath_label.nodes[1:end-1],
+                subpath_label.nodes[2:end],
+            )),
             current_time = current_time,
             current_charge = current_charge,
             load = (settings.use_load ? subpath_label.load : 0),
@@ -985,7 +1057,7 @@ function solve_pricing_problem(
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
     )
-    subpath_labels_time = round(subpath_labels_time, digits=3)
+    subpath_labels_time = round(subpath_labels_time, digits = 3)
     if timed_out
         return PricingResult(
             true, # timed_out
@@ -1010,7 +1082,7 @@ function solve_pricing_problem(
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
     )
-    path_labels_time = round(path_labels_time, digits=3)
+    path_labels_time = round(path_labels_time, digits = 3)
     if timed_out
         return PricingResult(
             true, # timed_out
