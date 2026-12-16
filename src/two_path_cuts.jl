@@ -37,7 +37,9 @@ uses the arc. Artificial paths are skipped.
 function arc_flows(paths::Vector{Tuple{Float64, Path}})
     flows = Dict{Tuple{Int, Int}, Float64}()
     for (val, p) in paths
-        p.artificial && continue
+        if p.artificial
+            continue
+        end
         for a in p.arcs
             flows[a] = get(flows, a, 0.0) + val
         end
@@ -85,10 +87,17 @@ function single_route_feasible(
     settings::ProblemSettings,
     τ::Matrix{Float64},
 )
-    if settings.use_load && sum(data.d[K]) > data.C
+    if (
+        settings.use_load
+        && sum(data.d[K]) > data.C
+    )
         return false
     end
-    window(j) = settings.use_time_windows ? (data.α[j], min(data.β[j], data.T)) : (0, data.T)
+    window(j) = (
+        settings.use_time_windows
+        ? (data.α[j], min(data.β[j], data.T))
+        : (0, data.T)
+    )
     depots = start_depots(data)
 
     # earliest[S + 1, k]: the subset S (as bits) has been served, the last
@@ -105,9 +114,13 @@ function single_route_feasible(
     end
     # A subset is reached only from smaller ones
     for S in 1:full, k in 1:n
-        isfinite(earliest[S + 1, k]) || continue
+        if !isfinite(earliest[S + 1, k])
+            continue
+        end
         for l in 1:n
-            S & (1 << (l - 1)) == 0 || continue
+            if S & (1 << (l - 1)) != 0
+                continue
+            end
             (α, β) = window(K[l])
             arrival = max(earliest[S + 1, k] + τ[K[k], K[l]], α)
             if arrival ≤ β
@@ -135,9 +148,13 @@ function connected_vertex_sets(neighbors::Dict{Int, Set{Int}}, max_size::Int)
     for _ in 2:max_size
         next_layer = Vector{Int}[]
         for W in layer, v in W, u in neighbors[v]
-            u in W && continue
+            if u in W
+                continue
+            end
             W_next = sort!(vcat(W, u))
-            W_next in seen && continue
+            if W_next in seen
+                continue
+            end
             push!(seen, W_next)
             push!(next_layer, W_next)
         end
@@ -172,9 +189,21 @@ function separate_two_path_cuts(
     neighbors = Dict{Int, Set{Int}}()
     in_flows = Dict{Int, Vector{Tuple{Int, Float64}}}()
     for ((i, j), x) in arc_flows(lp_paths)
-        x > SUPPORT_FLOW_TOL || continue
+        if x ≤ SUPPORT_FLOW_TOL
+            continue
+        end
         push!(get!(in_flows, j, Tuple{Int, Float64}[]), (i, x))
-        if i != j && all(v -> v in data.N_customers || v in data.N_charging, (i, j))
+        if (
+            i != j
+            && (
+                i in data.N_customers
+                || i in data.N_charging
+            )
+            && (
+                j in data.N_customers
+                || j in data.N_charging
+            )
+        )
             push!(get!(neighbors, i, Set{Int}()), j)
             push!(get!(neighbors, j, Set{Int}()), i)
         end
@@ -184,17 +213,30 @@ function separate_two_path_cuts(
     feasible = Dict{Vector{Int}, Bool}()
     cuts = Tuple{Float64, Vector{Int}}[]
     for W in connected_vertex_sets(neighbors, max_set_size)
-        W in existing && continue
+        if W in existing
+            continue
+        end
         K = filter(in(data.N_customers), W)
-        isempty(K) && continue
+        if isempty(K)
+            continue
+        end
         inflow = sum(
-            (x for j in W for (i, x) in get(in_flows, j, Tuple{Int, Float64}[]) if !(i in W));
+            (
+                x
+                for j in W
+                    for (i, x) in get(in_flows, j, Tuple{Int, Float64}[])
+                        if !(i in W)
+            );
             init = 0.0,
         )
         violation = 2 - inflow
-        violation > TWO_PATH_VIOLATION_TOL || continue
+        if violation ≤ TWO_PATH_VIOLATION_TOL
+            continue
+        end
         # Many sets differ only by stations
-        get!(() -> single_route_feasible(K, data, settings, τ), feasible, K) && continue
+        if get!(() -> single_route_feasible(K, data, settings, τ), feasible, K)
+            continue
+        end
         push!(cuts, (violation, W))
     end
     # Most violated first; ties to smaller sets, then deterministically
