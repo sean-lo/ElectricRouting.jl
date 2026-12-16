@@ -102,19 +102,30 @@ function extend_npath_time_charge(
     current_node::Int,
     next_node::Int,
 )
-    f = shift_along_arc(f, data.q[current_node, next_node], data.t[current_node, next_node])
-    isnothing(f) && return nothing
+    f = shift_along_arc(
+        f,
+        data.q[current_node, next_node], data.t[current_node, next_node],
+    )
+    if isnothing(f)
+        return nothing
+    end
     (α, β) = (data.α[next_node], data.β[next_node])
     f = clamp_time_window_forward(f, α, β)
-    isnothing(f) && return nothing
+    if isnothing(f)
+        return nothing
+    end
     if next_node in data.N_charging
-        f = clamp_time_window_forward(compute_charging_envelope_forward(f, G, data.B), α, β)
+        f = clamp_time_window_forward(
+            compute_charging_envelope_forward(f, G, data.B),
+            α, β,
+        )
     end
     return f
 end
 
 """
-    compute_new_npath(current_path, data, modified_costs, G, current_node, next_node, settings, ng_neighborhoods, cuts)
+    compute_new_npath(current_path, data, modified_costs, G, current_node,
+        next_node, settings, ng_neighborhoods, cuts)
 
 Extend `current_path`, at `current_node`, along arc `(current_node,
 next_node)`. Returns `(true, new_label)`, or `(false, current_path)` if the
@@ -217,22 +228,55 @@ struct NPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     time_threshold::Float64
 end
 
-get_label_successors(ext::NPathExtension, node::Int, ::NPathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
-
-extend_label(ext::NPathExtension, p::NPathLabel, node::Int, next_node::Int) = compute_new_npath(
-    p, ext.data, ext.modified_costs, ext.G, node, next_node,
-    ext.settings, ext.ng_neighborhoods, ext.cuts,
+function get_label_successors(
+    ext::NPathExtension,
+    node::Int,
+    ::NPathLabel,
 )
+    return (
+        j
+        for j in outneighbors(ext.graph.G, node)
+            if j != node
+    )
+end
 
-check_label_dominates(ext::NPathExtension, p1::NPathLabel, p2::NPathLabel) = npath_dominates(p1, p2, ext.settings, ext.cuts)
-
-check_keep_extending(ext::NPathExtension, node::Int, p::NPathLabel) = (
-    !(node in ext.data.N_depots)
-    && p.f.ys[1] ≤ ext.time_threshold
+function extend_label(
+    ext::NPathExtension,
+    p::NPathLabel,
+    node::Int,
+    next_node::Int,
 )
+    return compute_new_npath(
+        p,
+        ext.data,
+        ext.modified_costs, ext.G,
+        node, next_node,
+        ext.settings, ext.ng_neighborhoods, ext.cuts,
+    )
+end
+
+function check_label_dominates(
+    ext::NPathExtension,
+    p1::NPathLabel,
+    p2::NPathLabel,
+)
+    return npath_dominates(p1, p2, ext.settings, ext.cuts)
+end
+
+function check_keep_extending(
+    ext::NPathExtension,
+    node::Int,
+    p::NPathLabel,
+)
+    return (
+        !(node in ext.data.N_depots)
+        && p.f.ys[1] ≤ ext.time_threshold
+    )
+end
 
 """
-    generate_npath_labels_from_node(data, graph, modified_costs, G, starting_node, settings, ng_neighborhoods, cuts; ...)
+    generate_npath_labels_from_node(data, graph, modified_costs, G, starting_node,
+        settings, ng_neighborhoods, cuts; ...)
 
 Labeling from `starting_node`: the nondominated labels at each node, as
 `(timed_out, labels)` with `labels[node]` sorted by reduced cost. Labels at
@@ -258,12 +302,20 @@ function generate_npath_labels_from_node(
         current_node => NPathLabel[]
         for current_node in data.N_nodes
     )
-    unexplored_states = initialize_unexplored_states(pricing_exploration_method, NPATH_VKEY_TYPE, NPathLabel)
+    unexplored_states = initialize_unexplored_states(
+        pricing_exploration_method,
+        NPATH_VKEY_TYPE, NPathLabel,
+    )
 
     p = create_new_npath_label(starting_node, data; n_cuts = count_cuts(cuts))
     push!(path_labels[starting_node], p)
     push_unexplored_label!(unexplored_states, p)
-    ext = NPathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts, G, time_threshold)
+    ext = NPathExtension(
+        data, graph,
+        modified_costs,
+        settings, ng_neighborhoods, cuts,
+        G, time_threshold,
+    )
     timed_out = run_label_setting!(
         path_labels, unexplored_states, ext;
         start_time = start_time, time_limit = time_limit,
@@ -272,7 +324,8 @@ function generate_npath_labels_from_node(
 end
 
 """
-    generate_npath_labels_all(data, graph, modified_costs, G, settings, ng_neighborhoods, cuts; ...)
+    generate_npath_labels_all(data, graph, modified_costs, G, settings,
+        ng_neighborhoods, cuts; ...)
 
 Monodirectional labeling from every start depot (`get_start_depots`): the
 master fixes the routes from the other depots to 0. Returns `(timed_out,
@@ -298,12 +351,15 @@ function generate_npath_labels_all(
         Int,
         Dict{
             Int,
-            Vector{NPathLabel}
-        }
+            Vector{NPathLabel},
+        },
     }()
 
     for starting_node in get_start_depots(data)
-        (timed_out, all_path_labels[starting_node]) = generate_npath_labels_from_node(
+        (
+            timed_out,
+            all_path_labels[starting_node],
+        ) = generate_npath_labels_from_node(
             data, graph, modified_costs, G, starting_node,
             settings, ng_neighborhoods, cuts,
             ;
@@ -354,7 +410,7 @@ function get_negative_npath_labels(
         for depot_labels in values(path_labels)
         for bucket in values(depot_labels)
         for path_label in bucket
-        if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
+            if path_label.cost < -1e-3 * (length(path_label.nodes) - 1)
     ]
 end
 
@@ -384,12 +440,19 @@ function npath_charging_targets(
     for k in 2:m
         i, j = nodes[k-1], nodes[k]
         f = shift_along_arc(f, data.q[i, j], data.t[i, j])
-        isnothing(f) && error("Route $nodes runs out of charge at position $k.")
+        if isnothing(f)
+            error("Route $nodes runs out of charge at position $k.")
+        end
         f = clamp_time_window_forward(f, data.α[j], data.β[j])
-        isnothing(f) && error("Route $nodes misses the time window at position $k.")
+        if isnothing(f)
+            error("Route $nodes misses the time window at position $k.")
+        end
         arrivals[k] = f
         if j in data.N_charging
-            f = clamp_time_window_forward(compute_charging_envelope_forward(f, G, data.B), data.α[j], data.β[j])
+            f = clamp_time_window_forward(
+                compute_charging_envelope_forward(f, G, data.B),
+                data.α[j], data.β[j],
+            )
         end
     end
 
@@ -564,7 +627,7 @@ function solve_pricing_problem(
         pricing_exploration_method = pricing_exploration_method,
         time_limit = time_limit - (time() - start_time),
     )
-    path_labels_time = round(path_labels_time, digits=3)
+    path_labels_time = round(path_labels_time, digits = 3)
     if timed_out
         return PricingResult(
             true, # timed_out
@@ -577,7 +640,10 @@ function solve_pricing_problem(
     end
 
     negative_path_labels = get_negative_npath_labels(path_labels)
-    generated_paths = get_paths_from_negative_npath_labels(data, settings, negative_path_labels)
+    generated_paths = get_paths_from_negative_npath_labels(
+        data, settings,
+        negative_path_labels,
+    )
 
     return PricingResult(
         false, # timed_out
@@ -612,7 +678,8 @@ infeasible.
 end
 
 """
-    merge_npath_labels(data, graph, modified_costs, settings, cuts, fwd_labels, bwd_labels, time_threshold)
+    merge_npath_labels(data, graph, modified_costs, settings, cuts,
+        fwd_labels, bwd_labels, time_threshold)
 
 Join forward labels `fwd_labels[start_depot][i]` with labels of the reversed
 instance (under the reflected charging-time function) `bwd_labels[end_depot][j]`
@@ -646,11 +713,16 @@ function merge_npath_labels(
     for (o, fwd) in pairs(fwd_labels)
         for i in data.N_nodes
             # labels at a depot other than o are complete routes
-            if i in data.N_depots && i != o
+            if (
+                i in data.N_depots
+                && i != o
+            )
                 continue
             end
             fwd_i = fwd[i]
-            isempty(fwd_i) && continue
+            if isempty(fwd_i)
+                continue
+            end
             successors = [j for j in outneighbors(graph.G, i) if j != i]
             # lower bound on c_ij + b.cost over the arcs out of i: buckets are
             # sorted by cost, and cuts only add to the cost
@@ -659,7 +731,13 @@ function merge_npath_labels(
                     modified_costs[i, j] + first(bwd[j]).cost
                     for j in successors
                     for (d, bwd) in pairs(bwd_labels)
-                    if !(j in data.N_depots && j != d) && !isempty(bwd[j])
+                        if (
+                            !(
+                                j in data.N_depots
+                                && j != d
+                            )
+                            && !isempty(bwd[j])
+                        )
                 );
                 init = Inf,
             )
@@ -668,7 +746,10 @@ function merge_npath_labels(
                     break
                 end
                 # at o, only the initial label; the others are complete routes
-                if i == o && length(p.nodes) > 1
+                if (
+                    i == o
+                    && length(p.nodes) > 1
+                )
                     continue
                 end
                 if p.f.ys[1] > time_threshold
@@ -681,12 +762,18 @@ function merge_npath_labels(
                     if arrival == Inf
                         continue
                     end
-                    if arrival ≤ time_threshold && !(j in data.N_depots)
+                    if (
+                        arrival ≤ time_threshold
+                        && !(j in data.N_depots)
+                    )
                         continue
                     end
                     c_ij = modified_costs[i, j]
                     for (d, bwd) in pairs(bwd_labels)
-                        if j in data.N_depots && j != d
+                        if (
+                            j in data.N_depots
+                            && j != d
+                        )
                             continue
                         end
                         for b in bwd[j]
@@ -695,10 +782,16 @@ function merge_npath_labels(
                                 break
                             end
                             # at d, only the initial label
-                            if j == d && length(b.nodes) > 1
+                            if (
+                                j == d
+                                && length(b.nodes) > 1
+                            )
                                 continue
                             end
-                            if settings.use_load && p.load + b.load > data.C
+                            if (
+                                settings.use_load
+                                && p.load + b.load > data.C
+                            )
                                 continue
                             end
                             if check_bitvectors_intersect(p.ng_fset, b.ng_fset)
@@ -708,7 +801,12 @@ function merge_npath_labels(
                             if cost ≥ best_cost
                                 continue
                             end
-                            if compute_min_join_time(p.f, b.f, data.q[i, j], data.t[i, j], data.B) > TIME_CHARGE_TOL
+                            min_join_time = compute_min_join_time(
+                                p.f, b.f,
+                                data.q[i, j], data.t[i, j],
+                                data.B,
+                            )
+                            if min_join_time > TIME_CHARGE_TOL
                                 continue
                             end
                             best_cost = cost
@@ -812,7 +910,9 @@ function solve_pricing_problem(
             time_limit = time_limit - (time() - start_time),
             time_threshold = midpoint,
         )
-        timed_out && break
+        if timed_out
+            break
+        end
     end
     if !timed_out
         for depot in data.N_depots
@@ -824,7 +924,9 @@ function solve_pricing_problem(
                 time_limit = time_limit - (time() - start_time),
                 time_threshold = -midpoint,
             )
-            timed_out && break
+            if timed_out
+                break
+            end
         end
     end
     if timed_out
@@ -833,7 +935,7 @@ function solve_pricing_problem(
             Dict{StatePair, Vector{Tuple{Float64, Path}}}(),
             0, # n_negative_path_labels
             0.0, # subpath_labels_time
-            round(time() - start_time, digits=3),
+            round(time() - start_time, digits = 3),
             Dict{Int, Float64}(), # min_reduced_cost
         )
     end
@@ -842,20 +944,26 @@ function solve_pricing_problem(
         data, graph, modified_costs, settings, cuts,
         fwd_labels, bwd_labels, midpoint,
     )
-    path_labels_time = round(time() - start_time, digits=3)
+    path_labels_time = round(time() - start_time, digits = 3)
 
     negative_path_labels = Tuple{Float64, NPathLabel}[]
     for (cost, nodes) in routes
         p = replay_npath(nodes, data, modified_costs, G, settings, ng_neighborhoods, cuts)
         # Duals can reach the artificial cost (1e10), and then arc costs that
         # cancel leave rounding errors in the two sums well above 1e-6.
-        arc_cost_scale = sum(abs(modified_costs[nodes[k], nodes[k+1]]) for k in 1:length(nodes)-1)
+        arc_cost_scale = sum(
+            abs(modified_costs[nodes[k], nodes[k+1]])
+            for k in 1:length(nodes)-1
+        )
         if !isapprox(p.cost, cost; rtol = 1e-9, atol = 1e-6 + 1e-12 * arc_cost_scale)
             error("Route $nodes: reduced cost $(p.cost) when rebuilt, $cost when joined.")
         end
         push!(negative_path_labels, (p.cost, p))
     end
-    generated_paths = get_paths_from_negative_npath_labels(data, settings, negative_path_labels)
+    generated_paths = get_paths_from_negative_npath_labels(
+        data, settings,
+        negative_path_labels,
+    )
 
     return PricingResult(
         false, # timed_out
