@@ -107,12 +107,18 @@ function check_path_feasibility(
         i, j = nodes[k-1], nodes[k]
         f = shift_along_arc(f, data.q[i, j], data.t[i, j])
         if isnothing(f)
-            return (false, "not enough charge to travel from node $i to node $j (position $k)")
+            return (
+                false,
+                "not enough charge to travel from node $i to node $j (position $k)",
+            )
         end
         (α, β) = use_time_windows ? (data.α[j], min(data.β[j], data.T)) : (0, data.T)
         f = clamp_time_window_forward(f, α, β)
         if isnothing(f)
-            return (false, "no feasible time/charge schedule reaching node $j (position $k)")
+            return (
+                false,
+                "no feasible time/charge schedule reaching node $j (position $k)",
+            )
         end
         if j in data.N_charging
             f = clamp_time_window_forward(
@@ -216,10 +222,16 @@ function check_solution_feasibility(
     end
     for n in data.N_depots
         if abs(starts[n] - data.v_start[n]) > atol
-            push!(errors, "$(starts[n]) vehicles start at depot $n, expected $(data.v_start[n])")
+            push!(
+                errors,
+                "$(starts[n]) vehicles start at depot $n, expected $(data.v_start[n])",
+            )
         end
         if ends[n] < data.v_end[n] - atol
-            push!(errors, "$(ends[n]) vehicles end at depot $n, expected at least $(data.v_end[n])")
+            push!(
+                errors,
+                "$(ends[n]) vehicles end at depot $n, expected at least $(data.v_end[n])",
+            )
         end
     end
     return (isempty(errors), errors, warnings)
