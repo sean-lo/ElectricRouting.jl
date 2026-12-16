@@ -91,6 +91,33 @@ function check_path_feasibility(
         return (false, "stored `served` does not match the node sequence")
     end
 
+    return check_node_sequence_feasibility(
+        nodes, data;
+        use_load = use_load,
+        use_time_windows = use_time_windows,
+        charging_function = charging_function,
+    )
+end
+
+"""
+    check_node_sequence_feasibility(nodes, data; use_load = true,
+        use_time_windows = true, charging_function = LinearCharging())
+
+Whether the node sequence `nodes` meets the load capacity (i) and admits a
+charging schedule that keeps the charge in [0, B] (ii) and meets the time
+windows (iii), as `(feasible, reason)`. It decides (ii)-(iii) by the forward
+recursion described at the top of this file. It does not check the
+structure of the sequence (start and end at a depot, no depot in between):
+see `check_path_feasibility`.
+"""
+function check_node_sequence_feasibility(
+    nodes::Vector{Int},
+    data::EVRPData,
+    ;
+    use_load::Bool = true,
+    use_time_windows::Bool = true,
+    charging_function::ChargingFunction = LinearCharging(),
+)
     # (i) Load
     if use_load
         load = sum(data.d[node] for node in nodes if node in data.N_customers; init = 0)
