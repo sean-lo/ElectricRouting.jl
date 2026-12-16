@@ -1,3 +1,6 @@
+using Graphs
+using Printf
+
 # Branch-and-price on the path formulation: branching decisions and the
 # search tree. Each node solves its LP relaxation with `solve_node!`
 # (path_formulation.jl); this file changes the master only through arc-set

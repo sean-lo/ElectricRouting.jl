@@ -1,3 +1,5 @@
+using Graphs
+
 """
 Path-based labeling for nonlinear charging, after Nafstad, Desaulniers &
 Stålhane (2025): the benchmark for methods `"monodirectional"` and

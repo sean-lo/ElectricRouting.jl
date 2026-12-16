@@ -1,6 +1,8 @@
 using CSV
 using DataFrames
 using Accessors
+using Distances
+using Random
 
 function scale_and_round_to_int(
     x::Real,
