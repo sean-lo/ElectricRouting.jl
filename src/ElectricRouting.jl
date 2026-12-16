@@ -21,6 +21,7 @@ include("path_formulation.jl")
 include("subpath_stitching.jl")
 include("desaulniers_benchmark.jl")
 include("nafstad_benchmark.jl")
+include("insertion_heuristic.jl")
 include("branch_and_price.jl")
 include("arc_formulation.jl")
 include("plotting.jl")
@@ -52,6 +53,9 @@ export read_evrptw_instance, stretch_time_windows!, remove_time_windows!,
 # Column generation (path formulation)
 export solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts,
     get_path_solution_metrics, write_path_solution_metrics
+
+# Primal heuristic
+export run_insertion_heuristic
 
 # Branch-and-price
 export branch_and_price, BPResult
