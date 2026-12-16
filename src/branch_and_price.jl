@@ -183,7 +183,11 @@ end
 The graph of a node: `root_graph` without `removed_arcs`, with its pruning
 bounds recomputed.
 """
-function build_node_graph(root_graph::EVRPGraph, data::EVRPData, removed_arcs::Set{Tuple{Int, Int}})
+function build_node_graph(
+    root_graph::EVRPGraph,
+    data::EVRPData,
+    removed_arcs::Set{Tuple{Int, Int}},
+)
     if isempty(removed_arcs)
         return root_graph
     end
@@ -613,8 +617,14 @@ through its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions`,
 goes under Branch.
 """
 function format_log_row(
-    node::BPNode, status, progress, upper_bound::Float64, lower_bound::Float64,
-    n_open::Int, elapsed::Float64, note::AbstractString,
+    node::BPNode,
+    status,
+    progress,
+    upper_bound::Float64,
+    lower_bound::Float64,
+    n_open::Int,
+    elapsed::Float64,
+    note::AbstractString,
     ;
     improved::Bool = false,
     heuristic::Bool = false,
@@ -692,7 +702,8 @@ was found.
 """
 function solve_integer_master_excluding_columns!(
     rmp::RestrictedMaster,
-    ids;
+    ids,
+    ;
     time_limit::Float64 = Inf,
     cutoff::Float64 = Inf,
 )
