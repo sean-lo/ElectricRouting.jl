@@ -1,8 +1,7 @@
 using Pkg
 Pkg.activate("$(@__DIR__)/../")
 
-include("$(@__DIR__)/../src/utils.jl")
-include("$(@__DIR__)/../src/read_evrptw_data.jl")
+using ElectricRouting
 
 using Glob
 using Plots
