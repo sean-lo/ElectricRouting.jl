@@ -32,7 +32,13 @@ struct BranchingDecision
         sense::Symbol,
         rhs::Int,
     )
-        if !(level in (:routes_used, :routes_from_depot, :routes_to_depot, :station_visits, :arc_flow))
+        if !(level in (
+            :routes_used,
+            :routes_from_depot,
+            :routes_to_depot,
+            :station_visits,
+            :arc_flow,
+        ))
             throw(ArgumentError("Unknown branching level :$level"))
         end
         if !(sense in (:ge, :le))
@@ -229,7 +235,12 @@ labeling.
 const DEFAULT_BRANCHING_LEVELS = [:station_visits, :arc_flow]
 
 "Branching levels of Desaulniers et al. (2016) and Nafstad et al. (2025)."
-const DESAULNIERS_BRANCHING_LEVELS = [:routes_used, :routes_depot, :station_visits, :arc_flow]
+const DESAULNIERS_BRANCHING_LEVELS = [
+    :routes_used,
+    :routes_depot,
+    :station_visits,
+    :arc_flow,
+]
 
 """
 Check that `levels` are distinct branching levels (`BRANCHING_LEVELS`) that
@@ -239,7 +250,10 @@ branching ends.
 function check_branching_levels(levels::Vector{Symbol})
     for level in levels
         if !(level in BRANCHING_LEVELS)
-            throw(ArgumentError("Unknown branching level :$level: expected one of $(BRANCHING_LEVELS)"))
+            throw(ArgumentError(
+                "Unknown branching level :$level: "
+                * "expected one of $(BRANCHING_LEVELS)"
+            ))
         end
     end
     if !allunique(levels)
@@ -524,18 +538,35 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
         && r.node_log[1].status == :optimal
     )
         root_LP = r.node_log[1].objective
-        @printf(io, "  %-15s %14.2f  (root gap %s)\n", "Root LP", root_LP, format_gap_as_percentage(relative_gap(r.upper_bound, root_LP)))
+        @printf(
+            io, "  %-15s %14.2f  (root gap %s)\n",
+            "Root LP", root_LP,
+            format_gap_as_percentage(relative_gap(r.upper_bound, root_LP)),
+        )
     end
     @printf(io, "  %-15s %14d  (%d open)\n", "Nodes solved", r.n_nodes, r.n_open)
-    @printf(io, "  %-15s %14d\n", "CG iterations", sum((e.n_CG_iterations for e in r.node_log); init = 0))
-    @printf(io, "  %-15s %14d\n", "ng expansions", sum((e.n_ngroute_expansions for e in r.node_log); init = 0))
-    @printf(io, "  %-15s %14d\n", "2-path rounds", sum((e.n_two_path_rounds for e in r.node_log); init = 0))
-    @printf(io, "  %-15s %14d\n", "SR3 rounds", sum((e.n_SR3_rounds for e in r.node_log); init = 0))
+    @printf(
+        io, "  %-15s %14d\n",
+        "CG iterations", sum((e.n_CG_iterations for e in r.node_log); init = 0),
+    )
+    @printf(
+        io, "  %-15s %14d\n",
+        "ng expansions", sum((e.n_ngroute_expansions for e in r.node_log); init = 0),
+    )
+    @printf(
+        io, "  %-15s %14d\n",
+        "2-path rounds", sum((e.n_two_path_rounds for e in r.node_log); init = 0),
+    )
+    @printf(
+        io, "  %-15s %14d\n",
+        "SR3 rounds", sum((e.n_SR3_rounds for e in r.node_log); init = 0),
+    )
     @printf(io, "  %-15s %14.2f\n", "Time (s)", r.time_taken)
 end
 
 """
-    print_branch_and_price_run_details(data, graph, settings, options, bp_options; instance_name = "", root_decisions = [])
+    print_branch_and_price_run_details(data, graph, settings, options, bp_options;
+        instance_name = "", root_decisions = [])
 
 Print, before the log of `branch_and_price`, the instance, the problem
 settings, the pricing options and the branch-and-price options of the run,
@@ -578,15 +609,27 @@ function print_branch_and_price_run_details(
         ? "outdegrees $(options.prune_graph_outdegree_sequence)"
         : "no"
     ))
-    line("ng-route neighborhood size", "$(get_customer_ngroute_neighborhood_size(data, options)) (customers), $(options.ngroute_neighborhood_charging_size) (charging), adaptive")
+    line(
+        "ng-route neighborhood size",
+        "$(get_customer_ngroute_neighborhood_size(data, options)) (customers), "
+        * "$(options.ngroute_neighborhood_charging_size) (charging), adaptive",
+    )
     if options.use_two_path_cuts
-        line("2-path cuts per round", "at most $(options.max_two_path_cuts), on sets of at most $(options.max_two_path_set_size) vertices")
+        line(
+            "2-path cuts per round",
+            "at most $(options.max_two_path_cuts), "
+            * "on sets of at most $(options.max_two_path_set_size) vertices",
+        )
     else
         line("2-path cuts", "no")
     end
     if options.use_SR3_cuts
         line("SR3 cuts per round", "at most $(options.max_SR3_cuts)")
-        line("SR3 rounds", "at most $(bp_options.max_SR3_rounds_root) (root), $(bp_options.max_SR3_rounds_node) (other nodes)")
+        line(
+            "SR3 rounds",
+            "at most $(bp_options.max_SR3_rounds_root) (root), "
+            * "$(bp_options.max_SR3_rounds_node) (other nodes)",
+        )
         line("SR3 tailing-off tolerance", bp_options.SR3_tailing_off_tol)
     else
         line("SR3 cuts", "no")
@@ -629,7 +672,8 @@ function describe_branching_levels(levels::Vector{Symbol}, data::EVRPData)
 end
 
 """
-    format_log_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false, heuristic = false)
+    format_log_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed,
+        note; improved = false, heuristic = false)
 
 A row of the branch-and-price log, under the header that `branch_and_price`
 prints. `progress` gives the LP and the CG it, ng, 2P and SR3 columns
@@ -652,14 +696,16 @@ function format_log_row(
     improved::Bool = false,
     heuristic::Bool = false,
 )
-    return @sprintf("%1s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
+    return @sprintf(
+        "%1s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
         heuristic ? "H" : "", node.id, node.parent_id, node.depth, status,
         progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
         format_gap_as_percentage(relative_gap(upper_bound, lower_bound)),
         n_open,
         progress.n_CG_iterations, progress.n_ngroute_expansions,
         progress.n_two_path_rounds, progress.n_SR3_rounds,
-        elapsed, note)
+        elapsed, note,
+    )
 end
 
 "Short name of a column generation phase of `solve_node!`, for the Status column."
@@ -835,7 +881,9 @@ function branch_and_price(
         end
         last_status_time[] = time()
         row = format_log_row(
-            node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
+            node,
+            column_generation_phase_label(it.phase), it,
+            node_bounds..., time() - start_time,
             "$(it.n_columns) columns (+$(it.n_new_columns))",
         )
         # Cut to the terminal width: a wrapped line cannot be rewritten in place
@@ -849,7 +897,9 @@ function branch_and_price(
         node_bounds::Tuple{Float64, Float64, Int},
     )
         println(format_log_row(
-            node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
+            node,
+            column_generation_phase_label(it.phase), it,
+            node_bounds..., time() - start_time,
             "$(it.n_columns) columns (+$(it.n_new_columns))",
         ))
     end
@@ -870,7 +920,9 @@ function branch_and_price(
             : ""
         )
         println(format_log_row(
-            node, column_generation_phase_label(phase.phase), phase, node_bounds..., time() - start_time,
+            node,
+            column_generation_phase_label(phase.phase), phase,
+            node_bounds..., time() - start_time,
             note,
         ))
     end
@@ -926,7 +978,10 @@ function branch_and_price(
     root_decisions = BranchingDecision[]
     L = use_load ? min_routes_by_load(data) : 0
     if L ≥ 2
-        push!(root_decisions, BranchingDecision(:routes_used, arcs_out_of_depots(data), :ge, L))
+        push!(
+            root_decisions,
+            BranchingDecision(:routes_used, arcs_out_of_depots(data), :ge, L),
+        )
     end
     open_nodes = [BPNode(1, 0, 0, root_decisions, Set{NTuple{3, Int}}(), -Inf)]
     n_nodes = 0
@@ -943,7 +998,12 @@ function branch_and_price(
     last_status_time = Ref(-Inf)
 
     if bp_options.verbose ≥ 1
-        print_branch_and_price_run_details(data, graph, settings, options, bp_options; instance_name = instance_name, root_decisions = root_decisions)
+        print_branch_and_price_run_details(
+            data, graph, settings, options, bp_options,
+            ;
+            instance_name = instance_name,
+            root_decisions = root_decisions,
+        )
         @printf("%1s %6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
             "", "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
@@ -1013,9 +1073,16 @@ function branch_and_price(
             && !node_can_be_pruned(result.objective, upper_bound)
         )
             if !result.elementary
-                error("Node $(node.id): the LP solution is not elementary after ng-route tightening.")
+                error(
+                    "Node $(node.id): the LP solution is not elementary "
+                    * "after ng-route tightening."
+                )
             end
-            candidate = select_branching_decisions(result.paths, data; levels = bp_options.branching_levels)
+            candidate = select_branching_decisions(
+                result.paths, data,
+                ;
+                levels = bp_options.branching_levels,
+            )
             if isnothing(candidate)
                 # Integral routes used, station visits and arc flows. If the
                 # values are fractional, routes with the same arcs share them:
@@ -1027,18 +1094,33 @@ function branch_and_price(
                         for id in get_active_column_ids(pool)
                             if result.z[id] ≤ 1e-6
                     ]
-                    z_values = solve_integer_master_excluding_columns!(rmp, unused; time_limit = remaining_time())
+                    z_values = solve_integer_master_excluding_columns!(
+                        rmp, unused,
+                        ;
+                        time_limit = remaining_time(),
+                    )
                 end
                 if (
                     isnothing(z_values)
-                    || isnothing(get_integral_solution_from_column_values(z_values, rmp, data, settings))
+                    || isnothing(get_integral_solution_from_column_values(
+                        z_values, rmp, data, settings,
+                    ))
                 )
-                    error("Node $(node.id): integral routes used, station visits and arc flows, but no integral solution of the same value was found.")
+                    error(
+                        "Node $(node.id): integral routes used, station visits "
+                        * "and arc flows, but no integral solution of the same "
+                        * "value was found."
+                    )
                 end
                 improved = update_incumbent!(z_values)
-                (cost, _) = get_integral_solution_from_column_values(z_values, rmp, data, settings)
+                (cost, _) = get_integral_solution_from_column_values(
+                    z_values, rmp, data, settings,
+                )
                 if abs(cost - result.objective) > 1e-6 * max(1.0, abs(cost))
-                    error("Node $(node.id): integral solution of cost $cost differs from the LP value $(result.objective).")
+                    error(
+                        "Node $(node.id): integral solution of cost $cost "
+                        * "differs from the LP value $(result.objective)."
+                    )
                 end
                 branched_on = "integral"
             else
@@ -1063,8 +1145,14 @@ function branch_and_price(
                     end
                     heuristic_note = (
                         improved
-                        ? @sprintf("IP heuristic: %.2f (%.1f s)", upper_bound, time() - heuristic_start)
-                        : @sprintf("IP heuristic: no improvement (%.1f s)", time() - heuristic_start)
+                        ? @sprintf(
+                            "IP heuristic: %.2f (%.1f s)",
+                            upper_bound, time() - heuristic_start,
+                        )
+                        : @sprintf(
+                            "IP heuristic: no improvement (%.1f s)",
+                            time() - heuristic_start,
+                        )
                     )
                 end
                 if !node_can_be_pruned(result.objective, upper_bound)
@@ -1102,9 +1190,14 @@ function branch_and_price(
                 clear_status_line()
             end
             println(format_log_row(
-                node, result.status, result, upper_bound, lower_bound, length(open_nodes),
-                time() - start_time, join(filter(!isempty, [branched_on, heuristic_note]), " | ");
-                improved = improved, heuristic = !isempty(heuristic_note),
+                node,
+                result.status, result,
+                upper_bound, lower_bound, length(open_nodes),
+                time() - start_time,
+                join(filter(!isempty, [branched_on, heuristic_note]), " | "),
+                ;
+                improved = improved,
+                heuristic = !isempty(heuristic_note),
             ))
         end
         if status != :optimal
