@@ -44,3 +44,12 @@ Important arguments:
     - `randomize_cuts::Bool = false`: if `true`, selects which cuts to add in a random manner (weighted by violation of incumbent solution); if `false`, adds cuts greedily according to violation.
 - `verbose::Bool = true`: whether to print output as the algorithm progresses
 - `time_limit::Float64 = Inf`: time limit in seconds for the overall algorithm.
+
+4) Solve the problem exactly by branch-and-price via `branch_and_price()` (found in `src/branch_and_price.jl`), which solves the LP relaxation at each node by the column generation above and returns a `BPResult` (status, best solution, bounds, gap and a log of the nodes). It takes most of the arguments above (adaptive *ng*-routes are always used, and `verbose` is a level from 0 to 4), plus branch-and-price options documented in `BPOptions`, among which:
+- Primal heuristics:
+    - `ip_heuristic_every::Int = 1`: solve the master problem as an integer program over its columns at the root, then at the first fractional node solved at least `ip_heuristic_every` nodes after the last time.
+    - `use_insertion_heuristic::Bool = true`: before column generation, at the root and at each node that no known solution satisfies (the incumbent, or the solution inherited from its parent), build a solution by multi-start regret insertion (`run_insertion_heuristic()` in `src/insertion_heuristic.jl`). It uses only the node's arcs and keeps its branching constraints as satisfied as it can. Its routes are added to the master problem, and its solution may become the incumbent.
+    - `insertion_heuristic_n_starts::Int = 10`, `insertion_heuristic_noise::Float64 = 0.2`: the number of starts of the insertion heuristic; all but the first multiply each insertion cost by a random factor in `[1 - noise, 1 + noise]`.
+    - `insertion_heuristic_time_limit::Float64 = 10.0`: time limit in seconds for the insertion heuristic at each node.
+
+The insertion heuristic can also be run on its own: `run_insertion_heuristic(data, graph, ProblemSettings(use_load = true, use_time_windows = true))` returns `(cost, paths)`, or `nothing` if it finds no solution.
