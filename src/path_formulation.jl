@@ -53,6 +53,24 @@ function find_active_column_id(pool::ColumnPool, p::Path)
     return nothing
 end
 
+"""
+Id of an active, non-artificial column whose path has the arcs `arcs`, or
+`nothing`. Unlike `find_active_column_id`, it ignores the charging schedule:
+the same route may come with another schedule from another algorithm.
+"""
+function find_active_column_id_with_arcs(pool::ColumnPool, arcs::Vector{NTuple{2, Int}})
+    for id in get(pool.lookup, hash(arcs), Int[])
+        if (
+            !pool.removed[id]
+            && !pool.columns[id].path.artificial
+            && pool.columns[id].path.arcs == arcs
+        )
+            return id
+        end
+    end
+    return nothing
+end
+
 "Add the path `p` to the pool and return its id."
 function add_column!(
     pool::ColumnPool,

@@ -6,7 +6,8 @@
 # optimum with a valid elementary solution, with and without 2-path and SR3
 # cuts, and with the branching levels of Desaulniers et al. (2016) as well
 # as the default ones; a time limit must stop the search with consistent
-# bounds.
+# bounds. The insertion heuristic must run at the root, skip the nodes that
+# a known solution fits, and leave the optimum unchanged when turned off.
 # Run from the repo root: julia --project=. test/test_branch_and_price.jl
 
 using Test
@@ -85,6 +86,28 @@ end
         "routes used, then routes from and to each depot, then station visits, then arc flows"
     @test describe_branching_levels([:station_visits, :arc_flow], data) ==
         "station visits, then arc flows"
+end
+
+@testset "Insertion heuristic" begin
+    r = run_branch_and_price(; method = "subpath")
+    root = r.node_log[1]
+    # The root has no known solution, so it runs the heuristic, before any IP
+    @test root.ran_insertion_heuristic
+    @test isfinite(root.insertion_heuristic_cost)
+    @test root.insertion_heuristic_cost ≥ OPTIMUM - 1e-6
+    # Children that a known solution (the incumbent here) fits skip it
+    @test r.n_nodes > 1
+    @test !all(e.ran_insertion_heuristic for e in r.node_log)
+    @test all(
+        isnan(e.insertion_heuristic_cost)
+        for e in r.node_log
+            if !e.ran_insertion_heuristic
+    )
+
+    r_off = run_branch_and_price(; method = "subpath", use_insertion_heuristic = false)
+    @test r_off.status == :optimal
+    @test r_off.upper_bound ≈ OPTIMUM
+    @test !any(e.ran_insertion_heuristic for e in r_off.node_log)
 end
 
 @testset "Time limit" begin

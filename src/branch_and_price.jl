@@ -330,7 +330,8 @@ function select_branching_decisions(
 end
 
 """
-    BPNode(id, parent_id, depth, decisions, SR3_cuts, lower_bound)
+    BPNode(id, parent_id, depth, decisions, SR3_cuts, lower_bound,
+        inherited_solution = [])
 
 A node of the branch-and-price tree:
 - its id and its parent's id (0 for the root), and its depth;
@@ -339,7 +340,10 @@ A node of the branch-and-price tree:
 - `SR3_cuts`: the SR3 cuts it starts with, those of its parent at the end of
   the parent's solve;
 - `lower_bound`: a lower bound on its LP value, its parent's LP value until
-  it is solved.
+  it is solved;
+- `inherited_solution`: a solution, as `(value, path)`, that fits its parent
+  (see `check_solution_fits_node`), or empty if none was known. If it also
+  fits the node, the node does not run the insertion heuristic.
 """
 struct BPNode
     id::Int
@@ -348,7 +352,20 @@ struct BPNode
     decisions::Vector{BranchingDecision}
     SR3_cuts::Set{NTuple{3, Int}}
     lower_bound::Float64
+    inherited_solution::Vector{Tuple{Float64, Path}}
 end
+
+BPNode(
+    id::Int,
+    parent_id::Int,
+    depth::Int,
+    decisions::Vector{BranchingDecision},
+    SR3_cuts::Set{NTuple{3, Int}},
+    lower_bound::Float64,
+) = BPNode(
+    id, parent_id, depth, decisions, SR3_cuts, lower_bound,
+    Tuple{Float64, Path}[],
+)
 
 """
     node_branching_constraints(node, data)
@@ -466,6 +483,14 @@ Options of `branch_and_price`:
 - `ip_heuristic_every`: solve the master as an IP, over its elementary
   columns, at the root, then at the first fractional node solved at least
   this many nodes after the last time;
+- `use_insertion_heuristic`: before column generation at a node that no
+  known solution fits (see `check_solution_fits_node`), run the insertion
+  heuristic (`run_insertion_heuristic`) on the node graph and the node's
+  arc-set rows, with `insertion_heuristic_n_starts` starts, noise
+  `insertion_heuristic_noise` and at most `insertion_heuristic_time_limit`
+  seconds. Its routes are added to the master, and its solution may become
+  the incumbent. The known solutions are the incumbent and the solution the
+  node inherits from its parent;
 - `branching_levels`: the levels of `select_branching_decisions`, in order (see
   `BRANCHING_LEVELS`; must include `:arc_flow`);
 - `time_limit` (s);
@@ -476,14 +501,19 @@ Options of `branch_and_price`:
   generation iteration, in place of the status row. Status, phase and
   iteration rows have the columns of node rows (`format_log_row`), with the
   bounds, gap and open nodes as they were when the node started. A node row
-  starts with `H` if the IP heuristic ran at the node, and its Branch column
-  then also gives the heuristic's outcome and time.
+  starts with `H` if the IP heuristic ran at the node and `I` if the
+  insertion heuristic did, and its Branch column then also gives each
+  heuristic's outcome and time.
 """
 Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
     max_SR3_rounds_node::Int = 2
     SR3_tailing_off_tol::Float64 = 1e-4
     ip_heuristic_every::Int = 1
+    use_insertion_heuristic::Bool = true
+    insertion_heuristic_n_starts::Int = 10
+    insertion_heuristic_noise::Float64 = 0.2
+    insertion_heuristic_time_limit::Float64 = 10.0
     branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS
     time_limit::Float64 = Inf
     verbose::Int = 1
@@ -501,7 +531,9 @@ Outcome of `branch_and_price`:
 - `ng_neighborhoods` at the end;
 - `node_log`: one entry per node solved; `improved_incumbent` says whether
   the node lowered the upper bound, `ran_ip_heuristic` whether the IP
-  heuristic ran at the node.
+  heuristic ran at the node, `ran_insertion_heuristic` whether the insertion
+  heuristic did, and `insertion_heuristic_cost` the cost of its solution
+  (`NaN` if it did not run or found none).
 """
 struct BPResult
     status::Symbol
@@ -646,6 +678,16 @@ function print_branch_and_price_run_details(
         : join(string.(root_decisions), ", ")
     ))
     line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
+    line("insertion heuristic", (
+        bp_options.use_insertion_heuristic
+        ? (
+            "at nodes that no known solution fits, "
+            * "$(bp_options.insertion_heuristic_n_starts) starts, "
+            * "noise $(bp_options.insertion_heuristic_noise), "
+            * "at most $(bp_options.insertion_heuristic_time_limit) s"
+        )
+        : "no"
+    ))
     line("time limit", (
         isfinite(bp_options.time_limit)
         ? "$(bp_options.time_limit) s"
@@ -676,15 +718,16 @@ end
 
 """
     format_log_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed,
-        note; improved = false, heuristic = false)
+        note; improved = false, markers = "")
 
 A row of the branch-and-price log, under the header that `branch_and_price`
 prints. `progress` gives the LP and the CG it, ng, 2P and SR3 columns
 through its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions`,
 `n_two_path_rounds` and `n_SR3_rounds`: a `NodeResult`, or what
-`solve_node!` passes to `on_phase` and `on_iteration`. `heuristic` puts an
-`H` at the start of the row, `improved` a `*` after the upper bound; `note`
-goes under Branch.
+`solve_node!` passes to `on_phase` and `on_iteration`. `markers` (at most 2
+characters: `H` for the IP heuristic, `I` for the insertion heuristic) start
+the row, `improved` puts a `*` after the upper bound; `note` goes under
+Branch.
 """
 function format_log_row(
     node::BPNode,
@@ -697,11 +740,11 @@ function format_log_row(
     note::AbstractString,
     ;
     improved::Bool = false,
-    heuristic::Bool = false,
+    markers::String = "",
 )
     return @sprintf(
-        "%1s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
-        heuristic ? "H" : "", node.id, node.parent_id, node.depth, status,
+        "%2s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
+        markers, node.id, node.parent_id, node.depth, status,
         progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
         format_gap_as_percentage(relative_gap(upper_bound, lower_bound)),
         n_open,
@@ -816,7 +859,10 @@ is created with fewer routes, which would be infeasible but slow to prove so
 by column generation. Nodes are explored best-first (lowest bound, then
 deepest). A fractional node is branched on with
 `select_branching_decisions`, over the levels `branching_levels` (station
-visits, then arc flows, by default).
+visits, then arc flows, by default). With `use_insertion_heuristic`, a node
+that no known solution fits first runs the insertion heuristic, which gives
+the root an upper bound and columns before its column generation (see
+`BPOptions`).
 
 Keyword arguments: those of
 `solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts` for
@@ -850,6 +896,10 @@ function branch_and_price(
     max_SR3_rounds_node::Int = 2,
     SR3_tailing_off_tol::Float64 = 1e-4,
     ip_heuristic_every::Int = 1,
+    use_insertion_heuristic::Bool = true,
+    insertion_heuristic_n_starts::Int = 10,
+    insertion_heuristic_noise::Float64 = 0.2,
+    insertion_heuristic_time_limit::Float64 = 10.0,
     branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS,
     time_limit::Float64 = Inf,
     verbose::Integer = 1,
@@ -857,19 +907,26 @@ function branch_and_price(
 )
     remaining_time() = bp_options.time_limit - (time() - start_time)
 
-    # Make the solution with column values `z_values` the incumbent if it is valid and better
-    function update_incumbent!(z_values::Vector{Float64})
-        solution = get_integral_solution_from_column_values(z_values, rmp, data, settings)
-        if isnothing(solution)
-            return false
-        end
-        (cost, paths) = solution
+    # Make the solution `paths` of cost `cost` the incumbent if it is better
+    function update_incumbent_from_solution!(
+        cost::Float64,
+        paths::Vector{Tuple{Float64, Path}},
+    )
         if cost ≥ upper_bound - 1e-6
             return false
         end
         upper_bound = cost
         incumbent = paths
         return true
+    end
+
+    # Make the solution with column values `z_values` the incumbent if it is valid and better
+    function update_incumbent!(z_values::Vector{Float64})
+        solution = get_integral_solution_from_column_values(z_values, rmp, data, settings)
+        if isnothing(solution)
+            return false
+        end
+        return update_incumbent_from_solution!(solution...)
     end
 
     # Rows of the log while `node` is solved; `node_bounds` are the bounds and
@@ -957,6 +1014,10 @@ function branch_and_price(
         max_SR3_rounds_node = max_SR3_rounds_node,
         SR3_tailing_off_tol = SR3_tailing_off_tol,
         ip_heuristic_every = ip_heuristic_every,
+        use_insertion_heuristic = use_insertion_heuristic,
+        insertion_heuristic_n_starts = insertion_heuristic_n_starts,
+        insertion_heuristic_noise = insertion_heuristic_noise,
+        insertion_heuristic_time_limit = insertion_heuristic_time_limit,
         branching_levels = branching_levels,
         time_limit = time_limit,
         verbose = verbose,
@@ -1007,7 +1068,7 @@ function branch_and_price(
             instance_name = instance_name,
             root_decisions = root_decisions,
         )
-        @printf("%1s %6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
+        @printf("%2s %6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
             "", "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
             "Open", "CG it", "ng", "2P", "SR3", "Time (s)", "Branch")
@@ -1026,6 +1087,63 @@ function branch_and_price(
         end
 
         g = activate_node_in_master!(rmp, node, graph, data)
+
+        # A known solution that fits the node: the one it inherits, or the
+        # incumbent. If there is none, run the insertion heuristic.
+        (rows, removed_arcs) = node_branching_constraints(node, data)
+        node_fitting_solution = Tuple{Float64, Path}[]
+        for known_solution in (node.inherited_solution, incumbent)
+            if check_solution_fits_node(known_solution, rows, removed_arcs)
+                node_fitting_solution = known_solution
+                break
+            end
+        end
+        insertion_note = ""  # outcome of the insertion heuristic, if it ran at this node
+        insertion_cost = NaN
+        insertion_improved = false
+        if (
+            bp_options.use_insertion_heuristic
+            && isempty(node_fitting_solution)
+            && remaining_time() > 0
+        )
+            insertion_start = time()
+            solution = run_insertion_heuristic(
+                data, g, settings,
+                ;
+                rows = rows,
+                n_starts = bp_options.insertion_heuristic_n_starts,
+                noise = bp_options.insertion_heuristic_noise,
+                seed = node.id,
+                time_limit = min(remaining_time(), bp_options.insertion_heuristic_time_limit),
+            )
+            if isnothing(solution)
+                insertion_note = @sprintf("insertion: none (%.1f s)", time() - insertion_start)
+            else
+                (insertion_cost, insertion_paths) = solution
+                # Its routes become columns, unless the master has them with
+                # another charging schedule. They use only arcs of `g`, so
+                # they need no bound at this node.
+                new_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+                for (_, p) in insertion_paths
+                    if isnothing(find_active_column_id_with_arcs(pool, p.arcs))
+                        add_path_to_generated_paths!(
+                            new_paths,
+                            Float64(compute_path_cost(data, p)), p,
+                        )
+                    end
+                end
+                add_paths_to_master!(rmp, new_paths, data)
+                insertion_improved = update_incumbent_from_solution!(insertion_cost, insertion_paths)
+                if check_solution_fits_node(insertion_paths, rows, removed_arcs)
+                    node_fitting_solution = insertion_paths
+                end
+                insertion_note = @sprintf(
+                    "insertion: %.2f (%.1f s)",
+                    insertion_cost, time() - insertion_start,
+                )
+            end
+        end
+
         # Bounds and open nodes when the node starts, for its status and phase rows
         node_bounds = (
             upper_bound,
@@ -1165,6 +1283,7 @@ function branch_and_price(
                         push!(children, BPNode(
                             n_created, node.id, node.depth + 1,
                             vcat(node.decisions, decision), cuts, result.objective,
+                            node_fitting_solution,
                         ))
                     end
                     append!(open_nodes, children)
@@ -1186,7 +1305,13 @@ function branch_and_price(
             n_SR3_rounds = result.n_SR3_rounds, time_taken = result.time_taken,
             upper_bound = upper_bound, lower_bound = lower_bound,
             n_open = length(open_nodes), branched_on = branched_on,
-            improved_incumbent = improved, ran_ip_heuristic = !isempty(heuristic_note),
+            improved_incumbent = (
+                improved
+                || insertion_improved
+            ),
+            ran_ip_heuristic = !isempty(heuristic_note),
+            ran_insertion_heuristic = !isempty(insertion_note),
+            insertion_heuristic_cost = insertion_cost,
         ))
         if bp_options.verbose ≥ 1
             if live
@@ -1197,10 +1322,16 @@ function branch_and_price(
                 result.status, result,
                 upper_bound, lower_bound, length(open_nodes),
                 time() - start_time,
-                join(filter(!isempty, [branched_on, heuristic_note]), " | "),
+                join(filter(!isempty, [branched_on, insertion_note, heuristic_note]), " | "),
                 ;
-                improved = improved,
-                heuristic = !isempty(heuristic_note),
+                improved = (
+                    improved
+                    || insertion_improved
+                ),
+                markers = (
+                    (isempty(heuristic_note) ? "" : "H")
+                    * (isempty(insertion_note) ? "" : "I")
+                ),
             ))
         end
         if status != :optimal
