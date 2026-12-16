@@ -26,7 +26,12 @@ struct BranchingDecision
     arcs::Set{Tuple{Int, Int}}
     sense::Symbol
     rhs::Int
-    function BranchingDecision(level::Symbol, arcs, sense::Symbol, rhs::Int)
+    function BranchingDecision(
+        level::Symbol,
+        arcs::Union{AbstractVector{Tuple{Int, Int}}, AbstractSet{Tuple{Int, Int}}},
+        sense::Symbol,
+        rhs::Int,
+    )
         if !(level in (:routes_used, :routes_from_depot, :routes_to_depot, :station_visits, :arc_flow))
             throw(ArgumentError("Unknown branching level :$level"))
         end
@@ -543,7 +548,7 @@ function print_branch_and_price_run_details(
     instance_name::String = "",
     root_decisions::Vector{BranchingDecision} = BranchingDecision[],
 )
-    line(label, value) = @printf("  %-30s %s\n", label, value)
+    line(label::String, value::Any) = @printf("  %-30s %s\n", label, value)
     println("Starting branch-and-price on the path formulation.")
     println("Instance", isempty(instance_name) ? "" : ": $instance_name")
     line("customers", data.n_customers)
@@ -617,8 +622,8 @@ goes under Branch.
 """
 function format_log_row(
     node::BPNode,
-    status,
-    progress,
+    status::Union{Symbol, String},
+    progress::Union{NodeResult, NamedTuple},
     upper_bound::Float64,
     lower_bound::Float64,
     n_open::Int,
@@ -701,7 +706,7 @@ was found.
 """
 function solve_integer_master_excluding_columns!(
     rmp::RestrictedMaster,
-    ids,
+    ids::AbstractVector{Int},
     ;
     time_limit::Float64 = Inf,
     cutoff::Float64 = Inf,
@@ -754,7 +759,7 @@ function branch_and_price(
     data::EVRPData,
     graph::EVRPGraph,
     ;
-    Env = nothing,
+    Env::Union{Nothing, Gurobi.Env} = nothing,
     method::String = "subpath",
     use_time_windows::Bool = false,
     use_load::Bool = false,
@@ -784,7 +789,7 @@ function branch_and_price(
     remaining_time() = bp_options.time_limit - (time() - start_time)
 
     # Make the solution with column values `z_values` the incumbent if it is valid and better
-    function update_incumbent!(z_values)
+    function update_incumbent!(z_values::Vector{Float64})
         solution = get_integral_solution_from_column_values(z_values, rmp, data, settings)
         if isnothing(solution)
             return false
@@ -801,7 +806,7 @@ function branch_and_price(
     # Rows of the log while `node` is solved; `node_bounds` are the bounds and
     # open nodes when it started
     function show_status_line(
-        it,
+        it::NamedTuple,
         node::BPNode,
         node_bounds::Tuple{Float64, Float64, Int},
     )
@@ -819,7 +824,7 @@ function branch_and_price(
     end
 
     function print_iteration_row(
-        it,
+        it::NamedTuple,
         node::BPNode,
         node_bounds::Tuple{Float64, Float64, Int},
     )
@@ -830,7 +835,7 @@ function branch_and_price(
     end
 
     function print_phase_row(
-        phase,
+        phase::NamedTuple,
         node::BPNode,
         node_bounds::Tuple{Float64, Float64, Int},
     )
@@ -948,12 +953,12 @@ function branch_and_price(
             cutoff = objective_cutoff_for_improvement(upper_bound),
             time_limit = remaining_time(),
             on_phase = (
-                bp_options.verbose ≥ 3 ? (phase -> print_phase_row(phase, node, node_bounds)) :
+                bp_options.verbose ≥ 3 ? ((phase::NamedTuple) -> print_phase_row(phase, node, node_bounds)) :
                 nothing
             ),
             on_iteration = (
-                bp_options.verbose ≥ 4 ? (it -> print_iteration_row(it, node, node_bounds)) :
-                live ? (it -> show_status_line(it, node, node_bounds)) :
+                bp_options.verbose ≥ 4 ? ((it::NamedTuple) -> print_iteration_row(it, node, node_bounds)) :
+                live ? ((it::NamedTuple) -> show_status_line(it, node, node_bounds)) :
                 nothing
             ),
         )
