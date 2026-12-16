@@ -66,7 +66,7 @@ end
 # no flow and do not change a row.
 
 "Arcs out of the depots, except the self-loops of empty routes: each nonempty route uses exactly one."
-route_arcs(data::EVRPData) = Set(
+arcs_out_of_depots(data::EVRPData) = Set(
     (i, j) 
     for i in data.N_depots 
         for j in data.N_nodes 
@@ -74,14 +74,14 @@ route_arcs(data::EVRPData) = Set(
 )
 
 """
-    max_route_load(data)
+    max_feasible_route_load(data)
 
 The largest load a route can carry: the largest total demand of a set of
 customers that is at most `data.C`. It is below `data.C` when no set of
 customers fills a vehicle exactly, e.g. when all demands are multiples of 10
 and `data.C` is not.
 """
-function max_route_load(data::EVRPData)
+function max_feasible_route_load(data::EVRPData)
     # fits[l + 1]: some set of customers has total demand l
     fits = falses(data.C + 1)
     fits[1] = true
@@ -94,19 +94,19 @@ function max_route_load(data::EVRPData)
 end
 
 """
-    min_routes(data)
+    min_routes_by_load(data)
 
 A lower bound on the number of nonempty routes of a solution in which each
 route's load is at most `data.C`: the total customer demand over
-[`max_route_load`](@ref), rounded up. Errors if no customer with a demand
-fits in a vehicle.
+[`max_feasible_route_load`](@ref), rounded up. Errors if no customer with a
+demand fits in a vehicle.
 """
-function min_routes(data::EVRPData)
+function min_routes_by_load(data::EVRPData)
     total_demand = sum(data.d[data.N_customers])
     if total_demand == 0
         return 0
     end
-    max_load = max_route_load(data)
+    max_load = max_feasible_route_load(data)
     if max_load ≤ 0
         error("no customer with a demand fits in a vehicle (load capacity $(data.C))")
     end
@@ -114,21 +114,21 @@ function min_routes(data::EVRPData)
 end
 
 "Arcs out of the depot `depot`, except the self-loop of empty routes: each nonempty route from `depot` uses exactly one."
-depot_out_arcs(depot::Int, data::EVRPData) = Set(
+arcs_out_of_depot(depot::Int, data::EVRPData) = Set(
     (depot, j)
     for j in data.N_nodes
         if j != depot
 )
 
 "Arcs into the depot `depot`, except the self-loop of empty routes: each nonempty route to `depot` uses exactly one."
-depot_in_arcs(depot::Int, data::EVRPData) = Set(
+arcs_into_depot(depot::Int, data::EVRPData) = Set(
     (i, depot)
     for i in data.N_nodes
         if i != depot
 )
 
 "Arcs into the charging station `station`."
-station_arcs(station::Int, data::EVRPData) = Set(
+arcs_into_charging_station(station::Int, data::EVRPData) = Set(
     (i, station) 
     for i in data.N_nodes 
         if i != station
@@ -178,12 +178,12 @@ function branching_constraints(decision::BranchingDecision, data::EVRPData)
 end
 
 """
-    node_graph(root_graph, data, removed_arcs)
+    build_node_graph(root_graph, data, removed_arcs)
 
 The graph of a node: `root_graph` without `removed_arcs`, with its pruning
 bounds recomputed.
 """
-function node_graph(root_graph::EVRPGraph, data::EVRPData, removed_arcs::Set{Tuple{Int, Int}})
+function build_node_graph(root_graph::EVRPGraph, data::EVRPData, removed_arcs::Set{Tuple{Int, Int}})
     if isempty(removed_arcs)
         return root_graph
     end
@@ -196,10 +196,10 @@ function node_graph(root_graph::EVRPGraph, data::EVRPData, removed_arcs::Set{Tup
 end
 
 "Whether the path `p` uses an arc in `arcs`."
-uses_arcs(p::Path, arcs::Set{Tuple{Int, Int}}) = any(in(arcs), p.arcs)
+path_uses_any_arc_from(p::Path, arcs::Set{Tuple{Int, Int}}) = any(in(arcs), p.arcs)
 
 """
-Branching levels of `branching_candidate`, in order:
+Branching levels of `select_branching_decisions`, in order:
 - `:routes_used`: the number of routes used;
 - `:routes_depot`: the number of routes leaving and entering each depot
   (skipped with one depot, where both equal the routes used);
@@ -211,10 +211,11 @@ const BRANCHING_LEVELS = (:routes_used, :routes_depot, :station_visits, :arc_flo
 """
 Default branching levels: station visits, then arc flows. Levels that cap the
 number of routes are left out: their `≤` child can need near-capacity routes,
-e.g. `routes_used ≤ L` with L the load bound (`min_routes`). Until the master
-has such routes, the row's slack is in the solution, the duals scale with its
-cost `ARC_SET_SLACK_COST`, and pricing must search the long routes that
-collect enough customer duals to pay for it, which can stall the labeling.
+e.g. `routes_used ≤ L` with L the load bound (`min_routes_by_load`). Until
+the master has such routes, the row's slack is in the solution, the duals
+scale with its cost `ARC_SET_SLACK_COST`, and pricing must search the long
+routes that collect enough customer duals to pay for it, which can stall the
+labeling.
 """
 const DEFAULT_BRANCHING_LEVELS = [:station_visits, :arc_flow]
 
@@ -242,7 +243,7 @@ function check_branching_levels(levels::Vector{Symbol})
 end
 
 """
-    branching_candidate(paths, data; levels = DEFAULT_BRANCHING_LEVELS, tol = 1e-6)
+    select_branching_decisions(paths, data; levels = DEFAULT_BRANCHING_LEVELS, tol = 1e-6)
 
 The branching decisions of the two children of a node whose LP solution has
 support `paths`, or `nothing` if the quantities of all `levels` are integral
@@ -250,7 +251,7 @@ support `paths`, or `nothing` if the quantities of all `levels` are integral
 used (see `BRANCHING_LEVELS`). Within it, the quantity `x` whose fractional
 part is closest to 0.5 gives the children `≤ floor(x)` and `≥ ceil(x)`.
 """
-function branching_candidate(
+function select_branching_decisions(
     paths::Vector{Tuple{Float64, Path}},
     data::EVRPData,
     ;
@@ -260,24 +261,24 @@ function branching_candidate(
     check_branching_levels(levels)
     flows = arc_flows(paths)
 
-    function level_candidates(level::Symbol)
+    function get_branching_candidates_at_level(level::Symbol)
         if level == :routes_used
-            return [(:routes_used, route_arcs(data))]
+            return [(:routes_used, arcs_out_of_depots(data))]
         elseif level == :routes_depot
             if data.n_depots ≤ 1
                 return Tuple{Symbol, Set{Tuple{Int, Int}}}[]
             end
             return vcat(
-                [(:routes_from_depot, depot_out_arcs(d, data)) for d in data.N_depots],
-                [(:routes_to_depot, depot_in_arcs(d, data)) for d in data.N_depots],
+                [(:routes_from_depot, arcs_out_of_depot(d, data)) for d in data.N_depots],
+                [(:routes_to_depot, arcs_into_depot(d, data)) for d in data.N_depots],
             )
         elseif level == :station_visits
-            return [(:station_visits, station_arcs(s, data)) for s in data.N_charging]
+            return [(:station_visits, arcs_into_charging_station(s, data)) for s in data.N_charging]
         end
         return [(:arc_flow, Set([a])) for a in sort(collect(keys(flows))) if a[1] != a[2]]
     end
 
-    for candidates in level_candidates.(levels)
+    for candidates in get_branching_candidates_at_level.(levels)
         best = nothing
         best_fractional_part = tol
         for (level, arcs) in candidates
@@ -322,12 +323,12 @@ struct BPNode
 end
 
 """
-    node_constraints(node, data)
+    node_branching_constraints(node, data)
 
 The arc-set rows and the removed arcs that impose all of `node`'s branching
 decisions.
 """
-function node_constraints(node::BPNode, data::EVRPData)
+function node_branching_constraints(node::BPNode, data::EVRPData)
     rows = Set{ArcSetRow}()
     removed_arcs = Set{Tuple{Int, Int}}()
     for decision in node.decisions
@@ -339,7 +340,7 @@ function node_constraints(node::BPNode, data::EVRPData)
 end
 
 """
-    activate_node!(rmp, node, root_graph, data)
+    activate_node_in_master!(rmp, node, root_graph, data)
 
 Make the master `rmp` the master of `node`, whatever node it was before:
 - add and remove arc-set rows so that it has exactly `node`'s rows;
@@ -349,13 +350,13 @@ Make the master `rmp` the master of `node`, whatever node it was before:
   and remove it from the others. Artificial columns keep no bound.
 Return the graph of `node`.
 """
-function activate_node!(
+function activate_node_in_master!(
     rmp::RestrictedMaster,
     node::BPNode,
     root_graph::EVRPGraph,
     data::EVRPData,
 )
-    (rows, removed_arcs) = node_constraints(node, data)
+    (rows, removed_arcs) = node_branching_constraints(node, data)
 
     for row in setdiff(keys(rmp.arc_set_rows), rows)
         remove_arc_set_row!(rmp, row)
@@ -375,7 +376,7 @@ function activate_node!(
         z = rmp.z[id]
         if (
             !p.artificial
-            && uses_arcs(p, removed_arcs)
+            && path_uses_any_arc_from(p, removed_arcs)
         )
             set_upper_bound(z, 0.0)
         elseif has_upper_bound(z)
@@ -383,19 +384,19 @@ function activate_node!(
         end
     end
 
-    return node_graph(root_graph, data, removed_arcs)
+    return build_node_graph(root_graph, data, removed_arcs)
 end
 
 """
-    check_node_state(rmp, node, data)
+    check_master_matches_node(rmp, node, data)
 
-Whether the master `rmp` is the master of `node`, as `activate_node!` makes
-it: the same arc-set rows and SR3 rows (2-path cut rows are shared by all
-nodes), and an upper bound of 0 on exactly the non-artificial columns that
-use a removed arc.
+Whether the master `rmp` is the master of `node`, as
+`activate_node_in_master!` makes it: the same arc-set rows and SR3 rows
+(2-path cut rows are shared by all nodes), and an upper bound of 0 on
+exactly the non-artificial columns that use a removed arc.
 """
-function check_node_state(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
-    (rows, removed_arcs) = node_constraints(node, data)
+function check_master_matches_node(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
+    (rows, removed_arcs) = node_branching_constraints(node, data)
     if Set(keys(rmp.arc_set_rows)) != rows
         return false
     end
@@ -411,7 +412,7 @@ function check_node_state(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
         )
         should_be_fixed = (
             !p.artificial
-            && uses_arcs(p, removed_arcs)
+            && path_uses_any_arc_from(p, removed_arcs)
         )
         if fixed != should_be_fixed
             return false
@@ -437,7 +438,7 @@ Options of `branch_and_price`:
 - `ip_heuristic_every`: solve the master as an IP, over its elementary
   columns, at the root, then at the first fractional node solved at least
   this many nodes after the last time;
-- `branching_levels`: the levels of `branching_candidate`, in order (see
+- `branching_levels`: the levels of `select_branching_decisions`, in order (see
   `BRANCHING_LEVELS`; must include `:arc_flow`);
 - `time_limit` (s);
 - `verbose`: 0 prints nothing; 1 a row per node solved and a summary at the
@@ -445,7 +446,7 @@ Options of `branch_and_price`:
   solved, rewritten in place after each column generation iteration; 3 also
   a row per column generation phase of a node; 4 also a row per column
   generation iteration, in place of the status row. Status, phase and
-  iteration rows have the columns of node rows (`format_row`), with the
+  iteration rows have the columns of node rows (`format_log_row`), with the
   bounds, gap and open nodes as they were when the node started. A node row
   starts with `H` if the IP heuristic ran at the node, and its Branch column
   then also gives the heuristic's outcome and time.
@@ -488,31 +489,31 @@ struct BPResult
 end
 
 "Whether a node with LP value `lb` cannot improve on `ub`: route costs are integers."
-can_prune(lb::Float64, ub::Float64) = ceil(lb - 1e-6) ≥ ub - 1e-6
+node_can_be_pruned(lb::Float64, ub::Float64) = ceil(lb - 1e-6) ≥ ub - 1e-6
 
 """
 The value that a node's LP value, or a solution's cost, must stay below to
 improve on `ub`: route costs are integers.
 """
-improvement_cutoff(ub::Float64) = isfinite(ub) ? ub - 1.0 + 1e-5 : Inf
+objective_cutoff_for_improvement(ub::Float64) = isfinite(ub) ? ub - 1.0 + 1e-5 : Inf
 
 "Relative gap between the bounds `ub` and `lb`: `Inf` until there is an upper bound."
 relative_gap(ub::Float64, lb::Float64) = isfinite(ub) ? (ub - lb) / ub : Inf
 
 "A relative gap as a percentage, or `-` if it is infinite."
-format_gap(gap::Float64) = isfinite(gap) ? @sprintf("%.2f%%", 100 * gap) : "-"
+format_gap_as_percentage(gap::Float64) = isfinite(gap) ? @sprintf("%.2f%%", 100 * gap) : "-"
 
 function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
     println(io, "Branch-and-price: ", r.status)
     @printf(io, "  %-15s %14.2f\n", "Upper bound", r.upper_bound)
     @printf(io, "  %-15s %14.2f\n", "Lower bound", r.lower_bound)
-    @printf(io, "  %-15s %14s\n", "Gap", format_gap(r.gap))
+    @printf(io, "  %-15s %14s\n", "Gap", format_gap_as_percentage(r.gap))
     if (
         !isempty(r.node_log)
         && r.node_log[1].status == :optimal
     )
         root_LP = r.node_log[1].objective
-        @printf(io, "  %-15s %14.2f  (root gap %s)\n", "Root LP", root_LP, format_gap(relative_gap(r.upper_bound, root_LP)))
+        @printf(io, "  %-15s %14.2f  (root gap %s)\n", "Root LP", root_LP, format_gap_as_percentage(relative_gap(r.upper_bound, root_LP)))
     end
     @printf(io, "  %-15s %14d  (%d open)\n", "Nodes solved", r.n_nodes, r.n_open)
     @printf(io, "  %-15s %14d\n", "CG iterations", sum((e.n_CG_iterations for e in r.node_log); init = 0))
@@ -523,13 +524,13 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
 end
 
 """
-    print_run_details(data, graph, settings, options, bp_options; instance_name = "", root_decisions = [])
+    print_branch_and_price_run_details(data, graph, settings, options, bp_options; instance_name = "", root_decisions = [])
 
 Print, before the log of `branch_and_price`, the instance, the problem
 settings, the pricing options and the branch-and-price options of the run,
 with the decisions `root_decisions` that the root starts with.
 """
-function print_run_details(
+function print_branch_and_price_run_details(
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
@@ -573,7 +574,7 @@ function print_run_details(
     end
     println("Branch-and-price")
     line("node selection", "best bound, ties to the deepest")
-    line("branching", branching_levels_description(bp_options.branching_levels, data))
+    line("branching", describe_branching_levels(bp_options.branching_levels, data))
     line("root decisions", isempty(root_decisions) ? "none" : join(string.(root_decisions), ", "))
     line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
     line("time limit", isfinite(bp_options.time_limit) ? "$(bp_options.time_limit) s" : "none")
@@ -581,7 +582,7 @@ function print_run_details(
 end
 
 "The branching levels `levels`, in words, for the run details."
-function branching_levels_description(levels::Vector{Symbol}, data::EVRPData)
+function describe_branching_levels(levels::Vector{Symbol}, data::EVRPData)
     names = Dict(
         :routes_used => "routes used",
         :routes_depot => "routes from and to each depot",
@@ -601,7 +602,7 @@ function branching_levels_description(levels::Vector{Symbol}, data::EVRPData)
 end
 
 """
-    format_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false, heuristic = false)
+    format_log_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed, note; improved = false, heuristic = false)
 
 A row of the branch-and-price log, under the header that `branch_and_price`
 prints. `progress` gives the LP and the CG it, ng, 2P and SR3 columns
@@ -611,7 +612,7 @@ through its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions`,
 `H` at the start of the row, `improved` a `*` after the upper bound; `note`
 goes under Branch.
 """
-function format_row(
+function format_log_row(
     node::BPNode, status, progress, upper_bound::Float64, lower_bound::Float64,
     n_open::Int, elapsed::Float64, note::AbstractString,
     ;
@@ -621,7 +622,7 @@ function format_row(
     return @sprintf("%1s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
         heuristic ? "H" : "", node.id, node.parent_id, node.depth, status,
         progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
-        format_gap(relative_gap(upper_bound, lower_bound)),
+        format_gap_as_percentage(relative_gap(upper_bound, lower_bound)),
         n_open,
         progress.n_CG_iterations, progress.n_ngroute_expansions,
         progress.n_two_path_rounds, progress.n_SR3_rounds,
@@ -629,7 +630,7 @@ function format_row(
 end
 
 "Short name of a column generation phase of `solve_node!`, for the Status column."
-phase_label(phase::Symbol) = (
+column_generation_phase_label(phase::Symbol) = (
     phase == :ngroute ? "ng" :
     phase == :two_path ? "2P" :
     phase == :SR3 ? "SR3" : "start"
@@ -639,7 +640,7 @@ phase_label(phase::Symbol) = (
 clear_status_line() = print("\r\e[2K")
 
 """
-    solution_from_values(z_values, rmp, data, settings)
+    get_integral_solution_from_column_values(z_values, rmp, data, settings)
 
 The solution of the master with column values `z_values`, as
 `(cost, paths)`, if it is integral and is a valid solution of the problem:
@@ -648,7 +649,7 @@ no artificial column, every route elementary and feasible (see
 checked: a solution need not satisfy the branching decisions of the node
 where it is found.
 """
-function solution_from_values(
+function get_integral_solution_from_column_values(
     z_values::Vector{Float64},
     rmp::RestrictedMaster,
     data::EVRPData,
@@ -680,7 +681,7 @@ function solution_from_values(
 end
 
 """
-    solve_integer_model_without!(rmp, ids; time_limit = Inf, cutoff = Inf)
+    solve_integer_master_excluding_columns!(rmp, ids; time_limit = Inf, cutoff = Inf)
 
 Solve the master as an IP with the columns `ids` excluded (upper bound 0),
 within `time_limit` seconds, then restore their bounds. Solutions of cost
@@ -689,7 +690,7 @@ more and stop early. Return the column values of the best solution found,
 which may be suboptimal if the time limit is reached, or `nothing` if none
 was found.
 """
-function solve_integer_model_without!(
+function solve_integer_master_excluding_columns!(
     rmp::RestrictedMaster,
     ids;
     time_limit::Float64 = Inf,
@@ -725,12 +726,13 @@ cuts are added while any is violated (if `use_two_path_cuts`), then a capped
 number of SR3 cut rounds is added. The ng-neighborhoods and the 2-path cuts
 are shared by all nodes and only grow; a node inherits its parent's SR3
 cuts. With `use_load`, if a solution needs at least L ≥ 2 routes by load
-([`min_routes`](@ref)), the root starts with the decision `routes_used ≥ L`,
-which all nodes inherit: it tightens the LP, and no node is created with
-fewer routes, which would be infeasible but slow to prove so by column
-generation. Nodes are explored best-first (lowest bound, then deepest). A
-fractional node is branched on with `branching_candidate`, over the levels
-`branching_levels` (station visits, then arc flows, by default).
+([`min_routes_by_load`](@ref)), the root starts with the decision
+`routes_used ≥ L`, which all nodes inherit: it tightens the LP, and no node
+is created with fewer routes, which would be infeasible but slow to prove so
+by column generation. Nodes are explored best-first (lowest bound, then
+deepest). A fractional node is branched on with
+`select_branching_decisions`, over the levels `branching_levels` (station
+visits, then arc flows, by default).
 
 Keyword arguments: those of
 `path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts` for
@@ -814,9 +816,9 @@ function branch_and_price(
     upper_bound = Inf
     incumbent = Tuple{Float64, Path}[]
     root_decisions = BranchingDecision[]
-    L = use_load ? min_routes(data) : 0
+    L = use_load ? min_routes_by_load(data) : 0
     if L ≥ 2
-        push!(root_decisions, BranchingDecision(:routes_used, route_arcs(data), :ge, L))
+        push!(root_decisions, BranchingDecision(:routes_used, arcs_out_of_depots(data), :ge, L))
     end
     open_nodes = [BPNode(1, 0, 0, root_decisions, Set{NTuple{3, Int}}(), -Inf)]
     n_nodes = 0
@@ -835,7 +837,7 @@ function branch_and_price(
 
     # Make the solution with column values `z_values` the incumbent if it is valid and better
     function update_incumbent!(z_values)
-        solution = solution_from_values(z_values, rmp, data, settings)
+        solution = get_integral_solution_from_column_values(z_values, rmp, data, settings)
         if isnothing(solution)
             return false
         end
@@ -849,7 +851,7 @@ function branch_and_price(
     end
 
     if bp_options.verbose ≥ 1
-        print_run_details(data, graph, settings, options, bp_options; instance_name = instance_name, root_decisions = root_decisions)
+        print_branch_and_price_run_details(data, graph, settings, options, bp_options; instance_name = instance_name, root_decisions = root_decisions)
         @printf("%1s %6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
             "", "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
@@ -864,11 +866,11 @@ function branch_and_price(
         i = argmin([(n.lower_bound, -n.depth, n.id) for n in open_nodes])
         node = open_nodes[i]
         deleteat!(open_nodes, i)
-        if can_prune(node.lower_bound, upper_bound)
+        if node_can_be_pruned(node.lower_bound, upper_bound)
             continue
         end
 
-        g = activate_node!(rmp, node, graph, data)
+        g = activate_node_in_master!(rmp, node, graph, data)
         # Bounds and open nodes when the node starts, for its status and phase rows
         node_bounds = (
             upper_bound,
@@ -876,26 +878,26 @@ function branch_and_price(
             length(open_nodes),
         )
         last_status_time[] = -Inf
-        function show_status(it)
+        function show_status_line(it)
             if time() - last_status_time[] < 0.2
                 return
             end
             last_status_time[] = time()
-            row = format_row(
-                node, phase_label(it.phase), it, node_bounds..., time() - start_time,
+            row = format_log_row(
+                node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
                 "$(it.n_columns) columns (+$(it.n_new_columns))",
             )
             # Cut to the terminal width: a wrapped line cannot be rewritten in place
             print("\r\e[2K", first(row, displaysize(stdout)[2] - 1))
             flush(stdout)
         end
-        function show_iteration(it)
-            println(format_row(
-                node, phase_label(it.phase), it, node_bounds..., time() - start_time,
+        function print_iteration_row(it)
+            println(format_log_row(
+                node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
                 "$(it.n_columns) columns (+$(it.n_new_columns))",
             ))
         end
-        function show_phase(phase)
+        function print_phase_row(phase)
             if live
                 clear_status_line()
             end
@@ -905,8 +907,8 @@ function branch_and_price(
                 phase.phase == :two_path ? "+$(phase.change) 2-path cuts" :
                 phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
             )
-            println(format_row(
-                node, phase_label(phase.phase), phase, node_bounds..., time() - start_time,
+            println(format_log_row(
+                node, column_generation_phase_label(phase.phase), phase, node_bounds..., time() - start_time,
                 note,
             ))
         end
@@ -915,12 +917,12 @@ function branch_and_price(
             ;
             max_SR3_rounds = node.depth == 0 ? bp_options.max_SR3_rounds_root : bp_options.max_SR3_rounds_node,
             SR3_tailing_off_tol = bp_options.SR3_tailing_off_tol,
-            cutoff = improvement_cutoff(upper_bound),
+            cutoff = objective_cutoff_for_improvement(upper_bound),
             time_limit = remaining_time(),
-            on_phase = bp_options.verbose ≥ 3 ? show_phase : nothing,
+            on_phase = bp_options.verbose ≥ 3 ? print_phase_row : nothing,
             on_iteration = (
-                bp_options.verbose ≥ 4 ? show_iteration :
-                live ? show_status : nothing
+                bp_options.verbose ≥ 4 ? print_iteration_row :
+                live ? show_status_line : nothing
             ),
         )
         n_nodes += 1
@@ -937,12 +939,12 @@ function branch_and_price(
             status = :time_limit
         elseif (
             result.status == :optimal
-            && !can_prune(result.objective, upper_bound)
+            && !node_can_be_pruned(result.objective, upper_bound)
         )
             if !result.elementary
                 error("Node $(node.id): the LP solution is not elementary after ng-route tightening.")
             end
-            candidate = branching_candidate(result.paths, data; levels = bp_options.branching_levels)
+            candidate = select_branching_decisions(result.paths, data; levels = bp_options.branching_levels)
             if isnothing(candidate)
                 # Integral routes used, station visits and arc flows. If the
                 # values are fractional, routes with the same arcs share them:
@@ -950,16 +952,16 @@ function branch_and_price(
                 z_values = result.z
                 if !all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
                     unused = [id for id in active_column_ids(pool) if result.z[id] ≤ 1e-6]
-                    z_values = solve_integer_model_without!(rmp, unused; time_limit = remaining_time())
+                    z_values = solve_integer_master_excluding_columns!(rmp, unused; time_limit = remaining_time())
                 end
                 if (
                     isnothing(z_values)
-                    || isnothing(solution_from_values(z_values, rmp, data, settings))
+                    || isnothing(get_integral_solution_from_column_values(z_values, rmp, data, settings))
                 )
                     error("Node $(node.id): integral routes used, station visits and arc flows, but no integral solution of the same value was found.")
                 end
                 improved = update_incumbent!(z_values)
-                (cost, _) = solution_from_values(z_values, rmp, data, settings)
+                (cost, _) = get_integral_solution_from_column_values(z_values, rmp, data, settings)
                 if abs(cost - result.objective) > 1e-6 * max(1.0, abs(cost))
                     error("Node $(node.id): integral solution of cost $cost differs from the LP value $(result.objective).")
                 end
@@ -972,10 +974,10 @@ function branch_and_price(
                     last_ip_heuristic_node = n_nodes
                     heuristic_start = time()
                     cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
-                    z_values = solve_integer_model_without!(
+                    z_values = solve_integer_master_excluding_columns!(
                         rmp, cyclic;
                         time_limit = remaining_time(),
-                        cutoff = improvement_cutoff(upper_bound),
+                        cutoff = objective_cutoff_for_improvement(upper_bound),
                     )
                     if !isnothing(z_values)
                         improved = update_incumbent!(z_values)
@@ -986,7 +988,7 @@ function branch_and_price(
                         @sprintf("IP heuristic: no improvement (%.1f s)", time() - heuristic_start)
                     )
                 end
-                if !can_prune(result.objective, upper_bound)
+                if !node_can_be_pruned(result.objective, upper_bound)
                     cuts = Set(keys(rmp.SR3_constraints))
                     for decision in candidate
                         n_created += 1
@@ -1020,7 +1022,7 @@ function branch_and_price(
             if live
                 clear_status_line()
             end
-            println(format_row(
+            println(format_log_row(
                 node, result.status, result, upper_bound, lower_bound, length(open_nodes),
                 time() - start_time, join(filter(!isempty, [branched_on, heuristic_note]), " | ");
                 improved = improved, heuristic = !isempty(heuristic_note),

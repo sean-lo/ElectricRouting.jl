@@ -12,11 +12,12 @@ using ElectricRouting
 using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_empty_paths!,
     path_formulation_build_model, path_formulation_column_generation!,
     path_formulation_column_generation_solve_linear_relaxation!, compute_arc_modified_costs,
-    ArcSetRow, BranchingDecision, branching_constraints, branching_candidate, node_graph,
-    DESAULNIERS_BRANCHING_LEVELS,
-    route_arcs, depot_out_arcs, depot_in_arcs, station_arcs, arc_flows, uses_arcs,
-    BPNode, activate_node!, check_node_state, solve_node!, active_column_ids,
-    max_route_load, min_routes
+    ArcSetRow, BranchingDecision, branching_constraints, select_branching_decisions,
+    build_node_graph, DESAULNIERS_BRANCHING_LEVELS,
+    arcs_out_of_depots, arcs_out_of_depot, arcs_into_depot, arcs_into_charging_station,
+    arc_flows, path_uses_any_arc_from,
+    BPNode, activate_node_in_master!, check_master_matches_node, solve_node!, active_column_ids,
+    max_feasible_route_load, min_routes_by_load
 using JuMP: has_upper_bound
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
@@ -71,59 +72,59 @@ end
         (0.5, route(d, c1, d)), (0.5, route(d, c1, c2, d)), (0.5, route(d, c2, d)),
         (1.0, route(d, d)),
     ]
-    (le, ge) = branching_candidate(fractional_routes, data; levels = levels)
-    @test le == BranchingDecision(:routes_used, route_arcs(data), :le, 1)
-    @test ge == BranchingDecision(:routes_used, route_arcs(data), :ge, 2)
+    (le, ge) = select_branching_decisions(fractional_routes, data; levels = levels)
+    @test le == BranchingDecision(:routes_used, arcs_out_of_depots(data), :le, 1)
+    @test ge == BranchingDecision(:routes_used, arcs_out_of_depots(data), :ge, 2)
     # By default, route counts are not branched on: an arc with flow 0.5
     # ((d, c1) and (c2, d) have flow 1)
-    (le, ge) = branching_candidate(fractional_routes, data)
+    (le, ge) = select_branching_decisions(fractional_routes, data)
     @test le.level == :arc_flow && ge.level == :arc_flow
     @test only(le.arcs) in [(c1, d), (c1, c2), (d, c2)]
     @test (le.rhs, ge.rhs) == (0, 1)
 
     # Integral routes, fractional routes from d and d2 (0.5 each): the first
-    (le, ge) = branching_candidate([
+    (le, ge) = select_branching_decisions([
         (0.5, route(d, c1, d)), (0.5, route(d2, c1, d)),
     ], data; levels = levels)
-    @test le == BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :le, 0)
-    @test ge == BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :ge, 1)
+    @test le == BranchingDecision(:routes_from_depot, arcs_out_of_depot(d, data), :le, 0)
+    @test ge == BranchingDecision(:routes_from_depot, arcs_out_of_depot(d, data), :ge, 1)
 
     # Integral routes and routes from each depot, fractional routes to d
-    (le, ge) = branching_candidate([
+    (le, ge) = select_branching_decisions([
         (0.5, route(d, c1, d)), (0.5, route(d, c1, d2)),
     ], data; levels = levels)
-    @test le == BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :le, 0)
-    @test ge == BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :ge, 1)
+    @test le == BranchingDecision(:routes_to_depot, arcs_into_depot(d, data), :le, 0)
+    @test ge == BranchingDecision(:routes_to_depot, arcs_into_depot(d, data), :ge, 1)
 
     # Integral routes, fractional visits to station s (0.5): the same with
     # both sets of levels
     for kwargs in ((; levels = levels), (;))
-        (le, ge) = branching_candidate([
+        (le, ge) = select_branching_decisions([
             (0.5, route(d, c1, s, c2, d)), (0.5, route(d, c1, c2, d)),
         ], data; kwargs...)
-        @test le == BranchingDecision(:station_visits, station_arcs(s, data), :le, 0)
-        @test ge == BranchingDecision(:station_visits, station_arcs(s, data), :ge, 1)
+        @test le == BranchingDecision(:station_visits, arcs_into_charging_station(s, data), :le, 0)
+        @test ge == BranchingDecision(:station_visits, arcs_into_charging_station(s, data), :ge, 1)
     end
 
     # Integral routes and station visits, fractional arc flows: the most
     # fractional arc, (c1, c2) with flow 0.4, not those with flow 0.6
-    (le, ge) = branching_candidate([
+    (le, ge) = select_branching_decisions([
         (0.4, route(d, c1, c2, c3, d)), (0.6, route(d, c1, c3, c2, d)),
     ], data)
     @test le == BranchingDecision(:arc_flow, [(c1, c2)], :le, 0)
     @test ge == BranchingDecision(:arc_flow, [(c1, c2)], :ge, 1)
 
     # Same arc flows from two routes with different values: no branching
-    @test isnothing(branching_candidate([
+    @test isnothing(select_branching_decisions([
         (0.3, route(d, c1, c2, d)), (0.7, route(d, c1, c2, d)), (1.0, route(d, d)),
     ], data))
     # Fractional only within the tolerance: no branching
-    @test isnothing(branching_candidate([(1.0 - 1e-8, route(d, c1, d))], data))
+    @test isnothing(select_branching_decisions([(1.0 - 1e-8, route(d, c1, d))], data))
 
     # Levels must be known, distinct, and include :arc_flow
-    @test_throws ArgumentError branching_candidate(fractional_routes, data; levels = [:routes, :arc_flow])
-    @test_throws ArgumentError branching_candidate(fractional_routes, data; levels = [:arc_flow, :arc_flow])
-    @test_throws ArgumentError branching_candidate(fractional_routes, data; levels = [:routes_used, :station_visits])
+    @test_throws ArgumentError select_branching_decisions(fractional_routes, data; levels = [:routes, :arc_flow])
+    @test_throws ArgumentError select_branching_decisions(fractional_routes, data; levels = [:arc_flow, :arc_flow])
+    @test_throws ArgumentError select_branching_decisions(fractional_routes, data; levels = [:routes_used, :station_visits])
 end
 
 @testset "Load bound on routes" begin
@@ -132,35 +133,35 @@ end
     total_demand = sum(data.d[data.N_customers])
     for (C, max_load) in [(data.C, data.C), (55, 50), (5, 0)]
         C_data = ElectricRouting.setproperties(data, (C = C,))
-        @test max_route_load(C_data) == max_load
+        @test max_feasible_route_load(C_data) == max_load
         if max_load > 0
-            @test min_routes(C_data) == cld(total_demand, max_load)
+            @test min_routes_by_load(C_data) == cld(total_demand, max_load)
         else
-            @test_throws ErrorException min_routes(C_data)
+            @test_throws ErrorException min_routes_by_load(C_data)
         end
     end
     # No subset of the demands sums to more than the total
     big_data = ElectricRouting.setproperties(data, (C = total_demand + 7,))
-    @test max_route_load(big_data) == total_demand
-    @test min_routes(big_data) == 1
+    @test max_feasible_route_load(big_data) == total_demand
+    @test min_routes_by_load(big_data) == 1
 end
 
 @testset "Branching decision printout" begin
-    @test repr(BranchingDecision(:routes_used, route_arcs(data), :le, 1)) == "routes_used ≤ 1"
-    @test repr(BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :ge, 1)) == "routes_from_depot $d ≥ 1"
-    @test repr(BranchingDecision(:routes_to_depot, depot_in_arcs(d2, data), :le, 0)) == "routes_to_depot $d2 ≤ 0"
-    @test repr(BranchingDecision(:station_visits, station_arcs(s, data), :le, 0)) == "station_visits $s ≤ 0"
+    @test repr(BranchingDecision(:routes_used, arcs_out_of_depots(data), :le, 1)) == "routes_used ≤ 1"
+    @test repr(BranchingDecision(:routes_from_depot, arcs_out_of_depot(d, data), :ge, 1)) == "routes_from_depot $d ≥ 1"
+    @test repr(BranchingDecision(:routes_to_depot, arcs_into_depot(d2, data), :le, 0)) == "routes_to_depot $d2 ≤ 0"
+    @test repr(BranchingDecision(:station_visits, arcs_into_charging_station(s, data), :le, 0)) == "station_visits $s ≤ 0"
     @test repr(BranchingDecision(:arc_flow, [(c1, c2)], :ge, 1)) == "arc_flow ($c1, $c2) ≥ 1"
 end
 
 @testset "Branching constraints" begin
     # Rows
     for decision in [
-        BranchingDecision(:routes_used, route_arcs(data), :le, 1),
-        BranchingDecision(:routes_used, route_arcs(data), :ge, 2),
-        BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :ge, 1),
-        BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :le, 2),
-        BranchingDecision(:station_visits, station_arcs(s, data), :ge, 1),
+        BranchingDecision(:routes_used, arcs_out_of_depots(data), :le, 1),
+        BranchingDecision(:routes_used, arcs_out_of_depots(data), :ge, 2),
+        BranchingDecision(:routes_from_depot, arcs_out_of_depot(d, data), :ge, 1),
+        BranchingDecision(:routes_to_depot, arcs_into_depot(d, data), :le, 2),
+        BranchingDecision(:station_visits, arcs_into_charging_station(s, data), :ge, 1),
         BranchingDecision(:arc_flow, [(s, d)], :ge, 1),
         BranchingDecision(:arc_flow, [(d, s)], :ge, 1),
         BranchingDecision(:arc_flow, [(c1, s)], :le, 1),
@@ -173,9 +174,9 @@ end
 
     # Bounds ≤ 0 remove their arcs
     for decision in [
-        BranchingDecision(:routes_from_depot, depot_out_arcs(d, data), :le, 0),
-        BranchingDecision(:routes_to_depot, depot_in_arcs(d, data), :le, 0),
-        BranchingDecision(:station_visits, station_arcs(s, data), :le, 0),
+        BranchingDecision(:routes_from_depot, arcs_out_of_depot(d, data), :le, 0),
+        BranchingDecision(:routes_to_depot, arcs_into_depot(d, data), :le, 0),
+        BranchingDecision(:station_visits, arcs_into_charging_station(s, data), :le, 0),
         BranchingDecision(:arc_flow, [(c1, c2)], :le, 0),
         BranchingDecision(:arc_flow, [(d, c1)], :le, 0),
     ]
@@ -205,19 +206,19 @@ end
 end
 
 @testset "Node graph" begin
-    @test node_graph(graph, data, Set{Tuple{Int, Int}}()) === graph
+    @test build_node_graph(graph, data, Set{Tuple{Int, Int}}()) === graph
     removed = union(
-        branching_constraints(BranchingDecision(:station_visits, station_arcs(s, data), :le, 0), data)[2],
+        branching_constraints(BranchingDecision(:station_visits, arcs_into_charging_station(s, data), :le, 0), data)[2],
         branching_constraints(BranchingDecision(:arc_flow, [(c1, c2)], :ge, 1), data)[2],
     )
-    g = node_graph(graph, data, removed)
+    g = build_node_graph(graph, data, removed)
     @test g.A == setdiff(graph.A, removed)
     @test Set((e.src, e.dst) for e in ElectricRouting.edges(g.G)) == g.A
     @test !isinf(g.min_q[c1])
 
-    @test !uses_arcs(route(d, c1, c2, d), removed)
-    @test uses_arcs(route(d, c1, c3, d), removed)
-    @test uses_arcs(route(d, c1, s, c2, d), removed)
+    @test !path_uses_any_arc_from(route(d, c1, c2, d), removed)
+    @test path_uses_any_arc_from(route(d, c1, c3, d), removed)
+    @test path_uses_any_arc_from(route(d, c1, s, c2, d), removed)
 end
 
 @testset "Pricing on a node graph, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
@@ -251,11 +252,11 @@ end
     generated = [(c, p) for paths in values(result.paths) for (c, p) in paths]
     (_, best) = generated[argmin(first.(generated))]
     removed = Set(a for a in best.arcs if a[1] != a[2])
-    g = node_graph(graph, data, removed)
+    g = build_node_graph(graph, data, removed)
     result = solve_pricing_problem(method, data, g, settings, modified_costs, lp["duals"].λ; ng_neighborhoods)
     generated = [p for paths in values(result.paths) for (_, p) in paths]
     @test !isempty(generated)
-    @test !any(uses_arcs(p, removed) for p in generated)
+    @test !any(path_uses_any_arc_from(p, removed) for p in generated)
 end
 
 @testset "Node activation" begin
@@ -273,23 +274,23 @@ end
 
     # Root, then its children, solved with at most 2 rounds of cuts each
     root = BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), -Inf)
-    @test activate_node!(rmp, root, graph, data) === graph
+    @test activate_node_in_master!(rmp, root, graph, data) === graph
     root_result = solve_node!(rmp, data, graph, settings, options, ng_neighborhoods; max_SR3_rounds = 2)
     @test root_result.status == :optimal && root_result.elementary
     root_cuts = Set(keys(rmp.SR3_constraints))
     @test !isempty(root_cuts)
-    (le, ge) = branching_candidate(root_result.paths, data; levels = DESAULNIERS_BRANCHING_LEVELS)
+    (le, ge) = select_branching_decisions(root_result.paths, data; levels = DESAULNIERS_BRANCHING_LEVELS)
     @test le.level == :routes_used
     left = BPNode(2, 1, 1, [le], root_cuts, root_result.objective)
     right = BPNode(3, 1, 1, [ge], root_cuts, root_result.objective)
 
     # The left child (fewer routes) is infeasible on this instance
-    g = activate_node!(rmp, left, graph, data)
-    @test check_node_state(rmp, left, data)
+    g = activate_node_in_master!(rmp, left, graph, data)
+    @test check_master_matches_node(rmp, left, data)
     @test solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 2).status == :infeasible
 
-    g = activate_node!(rmp, right, graph, data)
-    @test check_node_state(rmp, right, data)
+    g = activate_node_in_master!(rmp, right, graph, data)
+    @test check_master_matches_node(rmp, right, data)
     right_result = solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 2)
     @test right_result.status == :optimal
     @test right_result.objective ≥ root_result.objective - 1e-6
@@ -305,15 +306,15 @@ end
     station_arc = first(a for (a, f) in flows if f > 1 - 1e-6 && a[1] in data.N_charging)
     deep = BPNode(4, 3, 2, [
         ge,
-        BranchingDecision(:station_visits, station_arcs(unvisited, data), :le, 0),
+        BranchingDecision(:station_visits, arcs_into_charging_station(unvisited, data), :le, 0),
         BranchingDecision(:arc_flow, [customer_arc], :ge, 1),
         BranchingDecision(:arc_flow, [station_arc], :ge, 1),
     ], right_cuts, right_result.objective)
 
     for node in [left, deep, root, deep, right, root]
-        g = activate_node!(rmp, node, graph, data)
-        @test check_node_state(rmp, node, data)
-        (rows, removed_arcs) = ElectricRouting.node_constraints(node, data)
+        g = activate_node_in_master!(rmp, node, graph, data)
+        @test check_master_matches_node(rmp, node, data)
+        (rows, removed_arcs) = ElectricRouting.node_branching_constraints(node, data)
         @test length(rmp.arc_set_rows) == length(rows)
         @test g.A == setdiff(graph.A, removed_arcs)
         if node === root
@@ -322,17 +323,17 @@ end
         if node === deep
             @test length(rows) == 2
             @test n_fixed() > 0
-            @test !check_node_state(rmp, right, data)
+            @test !check_master_matches_node(rmp, right, data)
         end
     end
 
     # Solving at the deep node generates no column using its removed arcs, and
     # its LP value is at least its parent's
-    g = activate_node!(rmp, deep, graph, data)
+    g = activate_node_in_master!(rmp, deep, graph, data)
     n_columns = length(pool.columns)
     deep_result = solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 0)
     @test deep_result.status == :optimal
-    (_, removed_arcs) = ElectricRouting.node_constraints(deep, data)
-    @test !any(uses_arcs(pool.columns[id].path, removed_arcs) for id in n_columns+1:length(pool.columns))
+    (_, removed_arcs) = ElectricRouting.node_branching_constraints(deep, data)
+    @test !any(path_uses_any_arc_from(pool.columns[id].path, removed_arcs) for id in n_columns+1:length(pool.columns))
     @test deep_result.objective ≥ right_result.objective - 1e-6
 end

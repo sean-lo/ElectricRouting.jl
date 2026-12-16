@@ -12,7 +12,7 @@
 using Test
 using Gurobi
 using ElectricRouting
-using ElectricRouting: compute_path_cost, DESAULNIERS_BRANCHING_LEVELS, branching_levels_description
+using ElectricRouting: compute_path_cost, DESAULNIERS_BRANCHING_LEVELS, describe_branching_levels
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
@@ -81,9 +81,9 @@ end
 @testset "Branching levels option" begin
     # Invalid levels are rejected before the root is solved
     @test_throws ArgumentError run_branch_and_price(; method = "subpath", branching_levels = [:station_visits])
-    @test branching_levels_description(DESAULNIERS_BRANCHING_LEVELS, data) ==
+    @test describe_branching_levels(DESAULNIERS_BRANCHING_LEVELS, data) ==
         "routes used, then routes from and to each depot, then station visits, then arc flows"
-    @test branching_levels_description([:station_visits, :arc_flow], data) ==
+    @test describe_branching_levels([:station_visits, :arc_flow], data) ==
         "station visits, then arc flows"
 end
 
