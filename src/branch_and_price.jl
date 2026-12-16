@@ -38,7 +38,10 @@ struct BranchingDecision
 end
 
 Base.:(==)(d1::BranchingDecision, d2::BranchingDecision) = (
-    d1.level == d2.level && d1.arcs == d2.arcs && d1.sense == d2.sense && d1.rhs == d2.rhs
+    d1.level == d2.level
+    && d1.arcs == d2.arcs
+    && d1.sense == d2.sense
+    && d1.rhs == d2.rhs
 )
 Base.hash(d::BranchingDecision, h::UInt) = hash((d.level, d.arcs, d.sense, d.rhs), h)
 
@@ -109,9 +112,13 @@ fits in a vehicle.
 """
 function min_routes(data::EVRPData)
     total_demand = sum(data.d[data.N_customers])
-    total_demand == 0 && return 0
+    if total_demand == 0
+        return 0
+    end
     max_load = max_route_load(data)
-    max_load > 0 || error("no customer with a demand fits in a vehicle (load capacity $(data.C))")
+    if max_load ≤ 0
+        error("no customer with a demand fits in a vehicle (load capacity $(data.C))")
+    end
     return cld(total_demand, max_load)
 end
 
@@ -153,10 +160,17 @@ a set of arcs to remove from the graph.
 """
 function branching_constraints(decision::BranchingDecision, data::EVRPData)
     (; arcs, sense, rhs) = decision
-    if sense == :le && rhs == 0
+    if (
+        sense == :le
+        && rhs == 0
+    )
         return (ArcSetRow[], copy(arcs))
     end
-    if decision.level == :arc_flow && sense == :ge && rhs == 1
+    if (
+        decision.level == :arc_flow
+        && sense == :ge
+        && rhs == 1
+    )
         (i, j) = only(arcs)
         removed = Set{Tuple{Int, Int}}()
         if i in data.N_customers
@@ -179,8 +193,10 @@ The graph of a node: `root_graph` without `removed_arcs`, with its pruning
 bounds recomputed.
 """
 function node_graph(root_graph::EVRPGraph, data::EVRPData, removed_arcs::Set{Tuple{Int, Int}})
-    isempty(removed_arcs) && return root_graph
-    A = setdiff(root_graph.A, removed_arcs)
+    if isempty(removed_arcs)
+        return root_graph
+    end
+    A =setdiff(root_graph.A, removed_arcs)
     G = SimpleDiGraph{Int}(data.n_nodes)
     for (i, j) in A
         add_edge!(G, i, j)
@@ -224,10 +240,16 @@ branching ends.
 """
 function check_branching_levels(levels::Vector{Symbol})
     for level in levels
-        level in BRANCHING_LEVELS || throw(ArgumentError("Unknown branching level :$level: expected one of $(BRANCHING_LEVELS)"))
+        if !(level in BRANCHING_LEVELS)
+            throw(ArgumentError("Unknown branching level :$level: expected one of $(BRANCHING_LEVELS)"))
+        end
     end
-    allunique(levels) || throw(ArgumentError("Repeated branching level in $levels"))
-    :arc_flow in levels || throw(ArgumentError("Branching levels $levels must include :arc_flow"))
+    if !allunique(levels)
+        throw(ArgumentError("Repeated branching level in $levels"))
+    end
+    if !(:arc_flow in levels)
+        throw(ArgumentError("Branching levels $levels must include :arc_flow"))
+    end
     return
 end
 
@@ -252,14 +274,19 @@ function branching_candidate(
     flow(arcs) = sum((get(flows, a, 0.0) for a in arcs); init = 0.0)
 
     function level_candidates(level::Symbol)
-        level == :routes_used && return [(:routes_used, route_arcs(data))]
-        level == :routes_depot && return (
-            data.n_depots > 1 ? vcat(
+        if level == :routes_used
+            return [(:routes_used, route_arcs(data))]
+        elseif level == :routes_depot
+            if data.n_depots ≤ 1
+                return Tuple{Symbol, Set{Tuple{Int, Int}}}[]
+            end
+            return vcat(
                 [(:routes_from_depot, depot_out_arcs(d, data)) for d in data.N_depots],
                 [(:routes_to_depot, depot_in_arcs(d, data)) for d in data.N_depots],
-            ) : Tuple{Symbol, Set{Tuple{Int, Int}}}[]
-        )
-        level == :station_visits && return [(:station_visits, station_arcs(s, data)) for s in data.N_charging]
+            )
+        elseif level == :station_visits
+            return [(:station_visits, station_arcs(s, data)) for s in data.N_charging]
+        end
         return [(:arc_flow, Set([a])) for a in sort(collect(keys(flows))) if a[1] != a[2]]
     end
 
@@ -357,7 +384,10 @@ function activate_node!(
     for id in active_column_ids(rmp.pool)
         p = rmp.pool.columns[id].path
         z = rmp.z[id]
-        if !p.artificial && uses_arcs(p, removed_arcs)
+        if (
+            !p.artificial
+            && uses_arcs(p, removed_arcs)
+        )
             set_upper_bound(z, 0.0)
         elseif has_upper_bound(z)
             delete_upper_bound(z)
@@ -377,14 +407,32 @@ use a removed arc.
 """
 function check_node_state(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
     (rows, removed_arcs) = node_constraints(node, data)
-    Set(keys(rmp.arc_set_rows)) == rows || return false
-    Set(keys(rmp.SR3_constraints)) == node.SR3_cuts || return false
+    if Set(keys(rmp.arc_set_rows)) != rows
+        return false
+    end
+    if Set(keys(rmp.SR3_constraints)) != node.SR3_cuts
+        return false
+    end
     for id in active_column_ids(rmp.pool)
         p = rmp.pool.columns[id].path
         z = rmp.z[id]
-        fixed = has_upper_bound(z) && upper_bound(z) == 0.0
-        fixed == (!p.artificial && uses_arcs(p, removed_arcs)) || return false
-        has_upper_bound(z) && !fixed && return false
+        fixed = (
+            has_upper_bound(z)
+            && upper_bound(z) == 0.0
+        )
+        should_be_fixed = (
+            !p.artificial
+            && uses_arcs(p, removed_arcs)
+        )
+        if fixed != should_be_fixed
+            return false
+        end
+        if (
+            has_upper_bound(z)
+            && !fixed
+        )
+            return false
+        end
     end
     return true
 end
@@ -470,7 +518,10 @@ function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
     @printf(io, "  %-15s %14.2f\n", "Upper bound", r.upper_bound)
     @printf(io, "  %-15s %14.2f\n", "Lower bound", r.lower_bound)
     @printf(io, "  %-15s %14s\n", "Gap", format_gap(r.gap))
-    if !isempty(r.node_log) && r.node_log[1].status == :optimal
+    if (
+        !isempty(r.node_log)
+        && r.node_log[1].status == :optimal
+    )
         root_LP = r.node_log[1].objective
         @printf(io, "  %-15s %14.2f  (root gap %s)\n", "Root LP", root_LP, format_gap(relative_gap(r.upper_bound, root_LP)))
     end
@@ -549,7 +600,14 @@ function branching_levels_description(levels::Vector{Symbol}, data::EVRPData)
         :arc_flow => "arc flows",
     )
     # With one depot, the routes from and to it are the routes used
-    shown = [level for level in levels if level != :routes_depot || data.n_depots > 1]
+    shown = [
+        level
+        for level in levels
+            if (
+                level != :routes_depot
+                || data.n_depots > 1
+            )
+    ]
     return join((names[level] for level in shown), ", then ")
 end
 
@@ -614,17 +672,27 @@ function solution_from_values(
     data::EVRPData,
     settings::ProblemSettings,
 )
-    all(abs(v - round(v)) ≤ 1e-6 for v in z_values) || return nothing
+    if !all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
+        return nothing
+    end
     ids = [id for id in eachindex(z_values) if round(z_values[id]) > 0]
     paths = [(round(z_values[id]), rmp.pool.columns[id].path) for id in ids]
-    any(p.artificial || any(>(1), p.served) for (_, p) in paths) && return nothing
+    if any(
+        p.artificial
+        || any(>(1), p.served)
+        for (_, p) in paths
+    )
+        return nothing
+    end
     (valid, _, _) = check_solution_feasibility(
         paths, data;
         use_load = settings.use_load,
         use_time_windows = settings.use_time_windows,
         charging_function = settings.charging_function,
     )
-    valid || return nothing
+    if !valid
+        return nothing
+    end
     cost = sum(round(z_values[id]) * rmp.pool.columns[id].cost for id in ids)
     return (Float64(cost), paths)
 end
@@ -777,15 +845,22 @@ function branch_and_price(
     remaining_time() = bp_options.time_limit - (time() - start_time)
     # The status line is rewritten in place, so it is shown only on a terminal,
     # and not with a row per iteration
-    live = 2 ≤ bp_options.verbose ≤ 3 && stdout isa Base.TTY
+    live = (
+        2 ≤ bp_options.verbose ≤ 3
+        && stdout isa Base.TTY
+    )
     last_status_time = Ref(-Inf)
 
     # Make the solution with column values `z_values` the incumbent if it is valid and better
     function update_incumbent!(z_values)
         solution = solution_from_values(z_values, rmp, data, settings)
-        isnothing(solution) && return false
+        if isnothing(solution)
+            return false
+        end
         (cost, paths) = solution
-        cost < upper_bound - 1e-6 || return false
+        if cost ≥ upper_bound - 1e-6
+            return false
+        end
         upper_bound = cost
         incumbent = paths
         return true
@@ -807,7 +882,9 @@ function branch_and_price(
         i = argmin([(n.lower_bound, -n.depth, n.id) for n in open_nodes])
         node = open_nodes[i]
         deleteat!(open_nodes, i)
-        can_prune(node.lower_bound, upper_bound) && continue
+        if can_prune(node.lower_bound, upper_bound)
+            continue
+        end
 
         g = activate_node!(rmp, node, graph, data)
         # Bounds and open nodes when the node starts, for its status and phase rows
@@ -818,7 +895,9 @@ function branch_and_price(
         )
         last_status_time[] = -Inf
         function show_status(it)
-            time() - last_status_time[] < 0.2 && return
+            if time() - last_status_time[] < 0.2
+                return
+            end
             last_status_time[] = time()
             row = format_row(
                 node, phase_label(it.phase), it, node_bounds..., time() - start_time,
@@ -835,7 +914,9 @@ function branch_and_price(
             ))
         end
         function show_phase(phase)
-            live && clear_status_line()
+            if live
+                clear_status_line()
+            end
             println(format_row(
                 node, phase_label(phase.phase), phase, node_bounds..., time() - start_time,
                 phase_note(phase),
@@ -866,8 +947,13 @@ function branch_and_price(
         elseif result.status == :timed_out
             push!(open_nodes, node)
             status = :time_limit
-        elseif result.status == :optimal && !can_prune(result.objective, upper_bound)
-            result.elementary || error("Node $(node.id): the LP solution is not elementary after ng-route tightening.")
+        elseif (
+            result.status == :optimal
+            && !can_prune(result.objective, upper_bound)
+        )
+            if !result.elementary
+                error("Node $(node.id): the LP solution is not elementary after ng-route tightening.")
+            end
             candidate = branching_candidate(result.paths, data; levels = bp_options.branching_levels)
             if isnothing(candidate)
                 # Integral routes used, station visits and arc flows. If the
@@ -878,17 +964,23 @@ function branch_and_price(
                     unused = [id for id in active_column_ids(pool) if result.z[id] ≤ 1e-6]
                     z_values = solve_integer_model_without!(rmp, unused; time_limit = remaining_time())
                 end
-                if isnothing(z_values) || isnothing(solution_from_values(z_values, rmp, data, settings))
+                if (
+                    isnothing(z_values)
+                    || isnothing(solution_from_values(z_values, rmp, data, settings))
+                )
                     error("Node $(node.id): integral routes used, station visits and arc flows, but no integral solution of the same value was found.")
                 end
                 improved = update_incumbent!(z_values)
                 (cost, _) = solution_from_values(z_values, rmp, data, settings)
-                abs(cost - result.objective) ≤ 1e-6 * max(1.0, abs(cost)) || error(
-                    "Node $(node.id): integral solution of cost $cost differs from the LP value $(result.objective)."
-                )
+                if abs(cost - result.objective) > 1e-6 * max(1.0, abs(cost))
+                    error("Node $(node.id): integral solution of cost $cost differs from the LP value $(result.objective).")
+                end
                 branched_on = "integral"
             else
-                if node.depth == 0 || n_nodes - last_ip_heuristic_node ≥ bp_options.ip_heuristic_every
+                if (
+                    node.depth == 0
+                    || n_nodes - last_ip_heuristic_node ≥ bp_options.ip_heuristic_every
+                )
                     last_ip_heuristic_node = n_nodes
                     heuristic_start = time()
                     cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
@@ -897,7 +989,9 @@ function branch_and_price(
                         time_limit = remaining_time(),
                         cutoff = improvement_cutoff(upper_bound),
                     )
-                    isnothing(z_values) || (improved = update_incumbent!(z_values))
+                    if !isnothing(z_values)
+                        improved = update_incumbent!(z_values)
+                    end
                     heuristic_note = (
                         improved ?
                         @sprintf("IP heuristic: %.2f (%.1f s)", upper_bound, time() - heuristic_start) :
@@ -935,17 +1029,24 @@ function branch_and_price(
             improved_incumbent = improved, ran_ip_heuristic = !isempty(heuristic_note),
         ))
         if bp_options.verbose ≥ 1
-            live && clear_status_line()
+            if live
+                clear_status_line()
+            end
             println(format_row(
                 node, result.status, result, upper_bound, lower_bound, length(open_nodes),
                 time() - start_time, join(filter(!isempty, [branched_on, heuristic_note]), " | ");
                 improved = improved, heuristic = !isempty(heuristic_note),
             ))
         end
-        status == :optimal || break
+        if status != :optimal
+            break
+        end
     end
 
-    if status == :optimal && !isfinite(upper_bound)
+    if (
+        status == :optimal
+        && !isfinite(upper_bound)
+    )
         status = :infeasible
     end
     lower_bound = minimum((n.lower_bound for n in open_nodes); init = upper_bound)
