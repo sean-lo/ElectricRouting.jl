@@ -1,5 +1,7 @@
 """
-Algorithm-independent feasibility checks for generated paths.
+Algorithm-independent feasibility checks for generated paths, and the
+conversion of a feasible node sequence to a `Path` with a charging schedule
+(`convert_node_sequence_to_path`).
 
 `check_path_feasibility` decides whether the node sequence of a `Path` admits
 a feasible charging schedule, following Definition 1 of Jacquillat & Lo
@@ -262,4 +264,166 @@ function check_solution_feasibility(
         end
     end
     return (isempty(errors), errors, warnings)
+end
+
+"""
+    compute_charging_targets_for_node_sequence(nodes, data, G)
+
+A feasible charging schedule for the route `nodes`, as the state of charge
+to leave each station with (`NaN` at other positions). Replays the forward
+recursion, keeping the earliest departure function at each position and, at
+stations, the arrival function before charging. Then, backward from the end
+depot reached with an empty battery, it picks at each station the arrival
+charge minimizing (arrival time - G(arrival charge)), which leaves the station
+with the required charge at its earliest departure time. Charging to these
+targets, and not at all at a station reached with more, starting from a full
+battery at time α of the start depot, then meets every time window (see
+`convert_node_sequence_to_path`).
+"""
+function compute_charging_targets_for_node_sequence(
+    nodes::Vector{Int},
+    data::EVRPData,
+    G::PiecewiseLinearFunction,
+)
+    m = length(nodes)
+    arrivals = Vector{PiecewiseLinearFunction}(undef, m)
+    α = Float64(data.α[nodes[1]])
+    f = PiecewiseLinearFunction([0.0, data.B], [α, α])
+    for k in 2:m
+        i, j = nodes[k-1], nodes[k]
+        f = shift_along_arc(f, data.q[i, j], data.t[i, j])
+        if isnothing(f)
+            error("Route $nodes runs out of charge at position $k.")
+        end
+        f = clamp_time_window_forward(f, data.α[j], data.β[j])
+        if isnothing(f)
+            error("Route $nodes misses the time window at position $k.")
+        end
+        arrivals[k] = f
+        if j in data.N_charging
+            f = clamp_time_window_forward(
+                compute_charging_envelope_forward(f, G, data.B),
+                data.α[j], data.β[j],
+            )
+        end
+    end
+
+    targets = fill(NaN, m)
+    y = 0.0 # arrival charge at the end depot
+    for k in m:-1:2
+        j = nodes[k]
+        if j in data.N_charging
+            targets[k] = y
+            # the arrival charge y0 ≤ y minimizing a(y0) - G(y0)
+            a = arrivals[k]
+            hi = min(y, a.xs[end])
+            best_y0 = hi
+            best = a(hi) - G(hi)
+            for x in Iterators.flatten((a.xs, G.xs))
+                if 0 ≤ x < hi
+                    v = a(x) - G(x)
+                    if v < best - 1e-9
+                        (best, best_y0) = (v, x)
+                    end
+                end
+            end
+            y = best_y0
+        end
+        y += data.q[nodes[k-1], j]
+    end
+    return targets
+end
+
+"""
+    convert_node_sequence_to_path(nodes, data, settings)
+
+The `Path` of the route `nodes`, a start depot to an end depot, with the
+charging schedule of `compute_charging_targets_for_node_sequence`: start at
+the start depot at time α with a full battery, wait for time windows, and at
+each station charge up to the target if below it. By induction along the
+route, this schedule is never later and never has less charge than the one
+the targets come from, so it is feasible. Time windows are ignored
+(relaxed to [0, T]) if `settings.use_time_windows` is false. Errors if the
+route is infeasible.
+"""
+function convert_node_sequence_to_path(
+    nodes::Vector{Int},
+    data::EVRPData,
+    settings::ProblemSettings,
+)
+    if !settings.use_time_windows
+        data = relax_time_windows(data)
+    end
+    G = PiecewiseLinearFunction(invert(settings.charging_function), data.B)
+    targets = compute_charging_targets_for_node_sequence(nodes, data, G)
+
+    p = Path(
+        subpaths = Subpath[],
+        charging_arcs = ChargingArc[],
+        served = zeros(Int, data.n_customers),
+        load = 0,
+        arcs = NTuple{2, Int}[],
+    )
+    current_time = Float64(data.α[nodes[1]])
+    current_charge = Float64(data.B)
+    current_subpath = Subpath(
+        n_customers = data.n_customers,
+        starting_node = nodes[1],
+        starting_time = current_time,
+        starting_charge = current_charge,
+        current_time = current_time,
+        current_charge = current_charge,
+    )
+    for k in 2:length(nodes)
+        i, j = nodes[k-1], nodes[k]
+        current_time = max(Float64(data.α[j]), current_time + data.t[i, j])
+        current_charge -= data.q[i, j]
+        @assert current_time ≤ data.β[j] + TIME_CHARGE_TOL
+        @assert current_charge ≥ - TIME_CHARGE_TOL
+        current_subpath.current_node = j
+        current_subpath.current_time = current_time
+        current_subpath.current_charge = current_charge
+        push!(current_subpath.arcs, (i, j))
+        if settings.use_load
+            current_subpath.load += data.d[j]
+        end
+        if j in data.N_customers
+            current_subpath.served[j] += 1
+        end
+        if j in data.N_charging
+            push!(p.subpaths, current_subpath)
+            charge_end = max(current_charge, targets[k])
+            time_diff = compute_charging_duration(
+                settings.charging_function, current_charge, charge_end,
+            )
+            push!(
+                p.charging_arcs,
+                ChargingArc(
+                    node = j,
+                    time_start = current_time,
+                    time_end = current_time + time_diff,
+                    time_diff = time_diff,
+                    charge_start = current_charge,
+                    charge_end = charge_end,
+                    charge_diff = charge_end - current_charge,
+                ),
+            )
+            current_time += time_diff
+            current_charge = charge_end
+            @assert current_time ≤ data.β[j] + TIME_CHARGE_TOL
+            current_subpath = Subpath(
+                n_customers = data.n_customers,
+                starting_node = j,
+                starting_time = current_time,
+                starting_charge = current_charge,
+                current_time = current_time,
+                current_charge = current_charge,
+            )
+        end
+    end
+    push!(p.subpaths, current_subpath)
+    p.served = sum(s.served for s in p.subpaths)
+    p.load = sum(s.load for s in p.subpaths)
+    p.arcs = vcat([s.arcs for s in p.subpaths]...)
+    return p
 end
