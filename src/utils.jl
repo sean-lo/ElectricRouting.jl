@@ -291,8 +291,12 @@ vehicles in `v_start` gets none.
 """
 function scale_vehicle_starts(v_start::Dict{Int, Int}, n_vehicles::Int)
     total = sum(values(v_start))
-    total > 0 || error("v_start has no vehicles to scale")
-    total == n_vehicles && return copy(v_start)
+    if total ≤ 0
+        error("v_start has no vehicles to scale")
+    end
+    if total == n_vehicles
+        return copy(v_start)
+    end
     depots = sort(collect(keys(v_start)))
     quotas = [v_start[depot] * n_vehicles / total for depot in depots]
     counts = floor.(Int, quotas)
@@ -328,11 +332,15 @@ function set_vehicles(
     v_start = depot_counts(data, v_start)
     v_end = depot_counts(data, v_end)
     n_vehicles = sum(values(v_start))
-    n_vehicles > 0 || error("v_start has no vehicles")
-    sum(values(v_end)) <= n_vehicles || error(
-        "v_end requires $(sum(values(v_end))) vehicles to end at depots, " *
-        "but only $n_vehicles start"
-    )
+    if n_vehicles ≤ 0
+        error("v_start has no vehicles")
+    end
+    if sum(values(v_end)) > n_vehicles
+        error(
+            "v_end requires $(sum(values(v_end))) vehicles to end at depots, " *
+            "but only $n_vehicles start"
+        )
+    end
     return setproperties(data, (
         n_vehicles = n_vehicles,
         N_vehicles = 1:n_vehicles,
@@ -364,15 +372,19 @@ a vector of counts in the order of `data.N_depots`.
 """
 function depot_counts(data::EVRPData, counts::AbstractDict{Int, Int})
     extra = setdiff(keys(counts), data.N_depots)
-    isempty(extra) || error("not depots: $(sort(collect(extra))); depots are $(data.N_depots)")
+    if !isempty(extra)
+        error("not depots: $(sort(collect(extra))); depots are $(data.N_depots)")
+    end
     return depot_counts(data, [get(counts, depot, 0) for depot in data.N_depots])
 end
 
 function depot_counts(data::EVRPData, counts::AbstractVector{Int})
-    length(counts) == data.n_depots || error(
-        "got $(length(counts)) counts for $(data.n_depots) depots"
-    )
-    all(>=(0), counts) || error("vehicle counts must be nonnegative, got $counts")
+    if length(counts) != data.n_depots
+        error("got $(length(counts)) counts for $(data.n_depots) depots")
+    end
+    if !all(>=(0), counts)
+        error("vehicle counts must be nonnegative, got $counts")
+    end
     return Dict{Int, Int}(data.N_depots .=> counts)
 end
 
@@ -580,31 +592,44 @@ function compute_subpath_modified_cost(
     μ::Dict{Int, Float64},
     ν::Vector{Float64}, 
     ;
-    verbose = false,
+    verbose::Bool = false,
 )
     reduced_cost = compute_subpath_cost(data, s)
-    verbose && @printf("Subpath cost: \t\t%11.3f\n", reduced_cost)
+    if verbose
+        @printf("Subpath cost: \t\t%11.3f\n", reduced_cost)
+    end
 
     service_cost = 0.0
     for (j, c) in enumerate(s.served)
         service_cost += (c * -ν[j])
     end
-    verbose && @printf("Service cost: \t\t%11.3f\n", service_cost)
+    if verbose
+        @printf("Service cost: \t\t%11.3f\n", service_cost)
+    end
     reduced_cost += service_cost
 
     if s.starting_node in data.N_depots
-        if s.starting_time == 0.0 && s.starting_charge == data.B
-            verbose && @printf("Starting depot cost: \t%11.3f\n", (- κ[s.starting_node]))
+        if (
+            s.starting_time == 0.0
+            && s.starting_charge == data.B
+        )
+            if verbose
+                @printf("Starting depot cost: \t%11.3f\n", (- κ[s.starting_node]))
+            end
             reduced_cost = reduced_cost - κ[s.starting_node]
         end
     end
 
     if s.current_node in data.N_depots
-        verbose && @printf("Ending depot cost: \t%11.3f\n", ( - μ[s.current_node]))
+        if verbose
+            @printf("Ending depot cost: \t%11.3f\n", ( - μ[s.current_node]))
+        end
         reduced_cost = reduced_cost - μ[s.current_node]
     end
 
-    verbose && @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
+    if verbose
+        @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
+    end
 
     return reduced_cost
 end
@@ -650,10 +675,16 @@ function compute_path_cost(
     p::Path,
     M::Int = Int(1e10),
     ;
-    verbose = false,
+    verbose::Bool = false,
 )
-    subpath_costs = length(p.subpaths) > 0 ? sum(compute_subpath_cost(data, s, M) for s in p.subpaths) : 0
-    verbose && @printf("Subpath costs: \t\t%11.3f\n", subpath_costs)
+    subpath_costs = (
+        length(p.subpaths) > 0
+        ? sum(compute_subpath_cost(data, s, M) for s in p.subpaths)
+        : 0
+    )
+    if verbose
+        @printf("Subpath costs: \t\t%11.3f\n", subpath_costs)
+    end
     
     return subpath_costs
 end
@@ -665,14 +696,16 @@ function compute_path_modified_cost(
     μ::Dict{Int, Float64},
     ν::Vector{Float64}, 
     ;
-    verbose = false,
+    verbose::Bool = false,
 )
     reduced_cost = 0.0
     for s in p.subpaths
         reduced_cost += compute_subpath_modified_cost(data, s, κ, μ, ν, verbose = verbose)
     end
 
-    verbose && @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
+    if verbose
+        @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
+    end
 
     return reduced_cost
 end
@@ -685,7 +718,7 @@ function compute_path_modified_cost(
     ν::Vector{Float64}, 
     λ::Dict{NTuple{3, Int}, Float64},
     ;
-    verbose = false,
+    verbose::Bool = false,
 )
     reduced_cost = 0.0
     for s in p.subpaths
@@ -696,10 +729,14 @@ function compute_path_modified_cost(
         for (S, val) in pairs(λ)],
         init=0.0,
     )
-    verbose && @printf("SR3 costs: \t\t%11.3f\n", SR3_costs)
+    if verbose
+        @printf("SR3 costs: \t\t%11.3f\n", SR3_costs)
+    end
     reduced_cost += SR3_costs
 
-    verbose && @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
+    if verbose
+        @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
+    end
 
     return reduced_cost
 end
@@ -901,7 +938,9 @@ function generate_locations(
                     break
                 end
             end
-            accepted || error("Customer $i: no location found in $max_draws draws with customer_spread = $customer_spread.")
+            if !accepted
+                error("Customer $i: no location found in $max_draws draws with customer_spread = $customer_spread.")
+            end
         end
         return coords
     end
@@ -1037,7 +1076,7 @@ function generate_instance(
 
     if vehicle_locations == "random"
         start_depots = StatsBase.sample(MersenneTwister(seeds[4]), N_depots, n_vehicles, replace = true)
-        V = Dict(i => findall(x -> x==i, start_depots) for i in N_depots)
+        V = Dict(i => findall((x::Int) -> x == i, start_depots) for i in N_depots)
         v_start = Dict(i => length(V[i]) for i in N_depots)
         v_end  = Dict(i => 1 for i in N_depots)
     elseif vehicle_locations == "gradiated"
@@ -1196,7 +1235,7 @@ function write_instance_evrptw_format(
     )
 
     # Write the DataFrame to a file with fixed-width columns
-    open(fp, "w") do io
+    open(fp, "w") do io::IO
         for col in names(df)
             print(io, lpad(col, 10))
         end
@@ -1216,7 +1255,7 @@ function write_instance_evrptw_format(
     B_ = data.B ./ (pr * data.inverse_refueling_rate)
     C = data.C
 
-    open(fp, "a+") do io
+    open(fp, "a+") do io::IO
         println(io, "")
         println(io, "Vehicle fuel tank capacity /$B_/")
         println(io, "Vehicle load capacity /$C/")
@@ -1229,7 +1268,7 @@ function write_instance_evrptw_format(
         return
     end
 
-    open(fp, "a+") do io
+    open(fp, "a+") do io::IO
         println(io, "")
         println(io, "Vehicle start locations")
         for i in data.N_depots
@@ -1290,7 +1329,10 @@ function generate_graph_from_data(
     A = Set{Tuple{Int, Int}}()
     Random.seed!(0)
     for i in data.N_nodes, j in data.N_nodes
-        if i == j && !(i in data.N_depots)
+        if (
+            i == j
+            && !(i in data.N_depots)
+        )
             continue
         end
         min_charge = data.q[i,j]
@@ -1307,18 +1349,27 @@ function generate_graph_from_data(
         elseif j in data.N_charging
             min_time += tc_depot[j]
         end
-        if min_charge > data.B || min_time > data.T
+        if (
+            min_charge > data.B
+            || min_time > data.T
+        )
             continue
         end
         if sparse
             threshold_prob = (sparse_linear_max_q - data.q[i,j]) / (sparse_linear_max_q - sparse_linear_min_q)
             if rand() < threshold_prob
                 push!(A, (i, j))
-            elseif !(i in data.N_customers || j in data.N_customers)
+            elseif !(
+                i in data.N_customers
+                || j in data.N_customers
+            )
                 push!(A, (i, j))
             end
         else
-            if min_time == 0 || min_charge == 0
+            if (
+                min_time == 0
+                || min_charge == 0
+            )
                 continue
             end
             push!(A, (i, j))
@@ -1530,11 +1581,13 @@ The initial ng-neighborhoods given by `options`: see
 `customer_ngroute_neighborhood_size` and
 `options.ngroute_neighborhood_charging_size`.
 """
-compute_ngroute_neighborhoods(data::EVRPData, options::CGOptions) = compute_ngroute_neighborhoods(
-    data,
-    customer_ngroute_neighborhood_size(data, options),
-    options.ngroute_neighborhood_charging_size,
-)
+function compute_ngroute_neighborhoods(data::EVRPData, options::CGOptions)
+    return compute_ngroute_neighborhoods(
+        data,
+        customer_ngroute_neighborhood_size(data, options),
+        options.ngroute_neighborhood_charging_size,
+    )
+end
 
 function ngroute_update_fset!(
     l::Label,
@@ -1600,7 +1653,10 @@ function SR3_update_cost!(
     # λvals over the cuts with an odd count so far that contain next_node
     total = 0.0
     @inbounds for c in eachindex(λvals)
-        if l.cut_flabels[c] && λcust[c, next_node]
+        if (
+            l.cut_flabels[c]
+            && λcust[c, next_node]
+        )
             total += λvals[c]
         end
     end
@@ -1664,7 +1720,9 @@ function prepare_cuts(
     λ::Dict{NTuple{3, Int}, Float64},
     n_nodes::Int,
 )
-    isempty(λ) && return NoCuts()
+    if isempty(λ)
+        return NoCuts()
+    end
     vals = collect(values(λ))
     cust = falses(length(λ), n_nodes)
     for (i, S) in enumerate(keys(λ))
@@ -1723,7 +1781,12 @@ function cost_dominates(
     cuts::SR3Cuts,
 )
     # cuts.vals over the cuts where l1 has an odd count and l2 an even one
-    return l1.cost - l2.cost ≤ sum_over_set_bits(cuts.vals, (x, y) -> x & ~y, l1.cut_flabels, l2.cut_flabels)
+    return l1.cost - l2.cost ≤ sum_over_set_bits(
+        cuts.vals,
+        (x::UInt64, y::UInt64) -> x & ~y,
+        l1.cut_flabels,
+        l2.cut_flabels,
+    )
 end
 
 """
@@ -1732,7 +1795,7 @@ end
 A copy of `v` with `x` appended, allocated once at its final length (unlike
 `push!(copy(v), x)`, which reallocates to grow the copy).
 """
-function push_copy(v::Vector{T}, x) where {T}
+function push_copy(v::Vector{T}, x::Any) where {T}
     w = Vector{T}(undef, length(v) + 1)
     copyto!(w, v)
     w[end] = x
@@ -1762,7 +1825,10 @@ function bitvector_dominates(
     and false otherwise.
     """
     for i in eachindex(v1)
-        if v1[i] && !v2[i]
+        if (
+            v1[i]
+            && !v2[i]
+        )
             return false
         end
     end
@@ -1835,14 +1901,35 @@ The queue of labels of type `L` still to be extended. `BestFirst()` pops the
 label with the smallest key `get_vkey(label)`, of type `K`; `BreadthFirst()`
 pops labels in the order they were pushed.
 """
-new_unexplored_states(::BestFirst, ::Type{K}, ::Type{L}) where {K <: Tuple, L <: Label} = BinaryHeap{Tuple{K, L}}(Base.By(first))
-new_unexplored_states(::BreadthFirst, ::Type{K}, ::Type{L}) where {K <: Tuple, L <: Label} = L[]
+function new_unexplored_states(
+    ::BestFirst,
+    ::Type{K},
+    ::Type{L},
+) where {K <: Tuple, L <: Label}
+    return BinaryHeap{Tuple{K, L}}(Base.By(first))
+end
+
+function new_unexplored_states(
+    ::BreadthFirst,
+    ::Type{K},
+    ::Type{L},
+) where {K <: Tuple, L <: Label}
+    return L[]
+end
 
 pop_unexplored_label!(unexplored_states::BinaryHeap) = last(pop!(unexplored_states))
 pop_unexplored_label!(unexplored_states::Vector{<:Label}) = popfirst!(unexplored_states)
 
-push_unexplored_label!(unexplored_states::BinaryHeap, label::Label) = push!(unexplored_states, (get_vkey(label), label))
-push_unexplored_label!(unexplored_states::Vector{L}, label::L) where {L <: Label} = push!(unexplored_states, label)
+function push_unexplored_label!(unexplored_states::BinaryHeap, label::Label)
+    return push!(unexplored_states, (get_vkey(label), label))
+end
+
+function push_unexplored_label!(
+    unexplored_states::Vector{L},
+    label::L,
+) where {L <: Label}
+    return push!(unexplored_states, label)
+end
 
 """
     LabelExtension
@@ -1877,13 +1964,13 @@ time limit, counted from `start_time`, was reached.
 """
 function label_setting!(
     labels::Dict{Int, Vector{L}},
-    unexplored_states,
+    unexplored_states::Union{BinaryHeap, Vector{L}},
     ext::LabelExtension,
     ;
     start_time::Float64 = time(),
     time_limit::Float64 = Inf,
 ) where {L <: Label}
-    dominates = (l1, l2) -> label_dominates(ext, l1, l2)
+    dominates = (l1::L, l2::L) -> label_dominates(ext, l1, l2)
     while !isempty(unexplored_states)
         if time() - start_time > time_limit
             return true
@@ -1898,11 +1985,16 @@ function label_setting!(
         current_node = label_node(ext, current_label)
         for successor in label_successors(ext, current_node, current_label)
             (feasible, new_label) = extend_label(ext, current_label, current_node, successor)
-            !feasible && continue
+            if !feasible
+                continue
+            end
 
             next_node = successor_node(ext, successor)
             added = add_label_to_collection!(labels[next_node], new_label, dominates)
-            if added && keep_extending(ext, next_node, new_label)
+            if (
+                added
+                && keep_extending(ext, next_node, new_label)
+            )
                 push_unexplored_label!(unexplored_states, new_label)
             end
         end
@@ -1923,8 +2015,8 @@ function plot_instance(
     add_text_labels::Bool = true,
 )
 
-    xrange = data.coords[1,:] |> extrema |> x -> x[2] - x[1]
-    yrange = data.coords[2,:] |> extrema |> x -> x[2] - x[1]
+    xrange = data.coords[1,:] |> extrema |> ((x::Tuple{Float64, Float64}) -> x[2] - x[1])
+    yrange = data.coords[2,:] |> extrema |> ((x::Tuple{Float64, Float64}) -> x[2] - x[1])
     offset = 0.02 * max(xrange, yrange)
     xlim = extrema(data.coords[1,:]) .+ [-3 * offset, 5 * offset]
     ylim = extrema(data.coords[2,:]) .+ [-3 * offset, 5 * offset]
