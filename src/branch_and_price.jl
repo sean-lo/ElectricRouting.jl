@@ -45,28 +45,19 @@ Base.:(==)(d1::BranchingDecision, d2::BranchingDecision) = (
 )
 Base.hash(d::BranchingDecision, h::UInt) = hash((d.level, d.arcs, d.sense, d.rhs), h)
 
-"""
-    decision_node(d::BranchingDecision)
-
-The node that the decision `d` is about: the charging station of
-`:station_visits`, the depot of `:routes_from_depot` and `:routes_to_depot`.
-`nothing` for the other levels.
-"""
-function decision_node(d::BranchingDecision)
-    if d.level in (:station_visits, :routes_to_depot)
-        return only(unique(j for (_, j) in d.arcs))
-    elseif d.level == :routes_from_depot
-        return only(unique(i for (i, _) in d.arcs))
-    end
-    return nothing
-end
-
 function Base.show(io::IO, d::BranchingDecision)
-    node = decision_node(d)
-    target = (
-        !isnothing(node) ? " $node" :
-        length(d.arcs) == 1 ? " $(only(d.arcs))" : ""
-    )
+    # What the decision is about: the charging station of `:station_visits`,
+    # the depot of `:routes_from_depot` and `:routes_to_depot`, the arc of
+    # `:arc_flow`
+    if d.level in (:station_visits, :routes_to_depot)
+        target = " $(only(unique(j for (_, j) in d.arcs)))"
+    elseif d.level == :routes_from_depot
+        target = " $(only(unique(i for (i, _) in d.arcs)))"
+    elseif length(d.arcs) == 1
+        target = " $(only(d.arcs))"
+    else
+        target = ""
+    end
     print(io, d.level, target, d.sense == :ge ? " ≥ " : " ≤ ", d.rhs)
 end
 
@@ -196,7 +187,7 @@ function node_graph(root_graph::EVRPGraph, data::EVRPData, removed_arcs::Set{Tup
     if isempty(removed_arcs)
         return root_graph
     end
-    A =setdiff(root_graph.A, removed_arcs)
+    A = setdiff(root_graph.A, removed_arcs)
     G = SimpleDiGraph{Int}(data.n_nodes)
     for (i, j) in A
         add_edge!(G, i, j)
@@ -206,9 +197,6 @@ end
 
 "Whether the path `p` uses an arc in `arcs`."
 uses_arcs(p::Path, arcs::Set{Tuple{Int, Int}}) = any(in(arcs), p.arcs)
-
-"Distance of `x` to the nearest integer."
-fractional_part(x::Float64) = abs(x - round(x))
 
 """
 Branching levels of `branching_candidate`, in order:
@@ -271,7 +259,6 @@ function branching_candidate(
 )
     check_branching_levels(levels)
     flows = arc_flows(paths)
-    flow(arcs) = sum((get(flows, a, 0.0) for a in arcs); init = 0.0)
 
     function level_candidates(level::Symbol)
         if level == :routes_used
@@ -294,10 +281,12 @@ function branching_candidate(
         best = nothing
         best_fractional_part = tol
         for (level, arcs) in candidates
-            x = flow(arcs)
-            if fractional_part(x) > best_fractional_part
+            x = sum((get(flows, a, 0.0) for a in arcs); init = 0.0)
+            # Distance of `x` to the nearest integer
+            fractional_part = abs(x - round(x))
+            if fractional_part > best_fractional_part
                 best = (level, arcs, x)
-                best_fractional_part = fractional_part(x)
+                best_fractional_part = fractional_part
             end
         end
         if !isnothing(best)
@@ -646,13 +635,6 @@ phase_label(phase::Symbol) = (
     phase == :SR3 ? "SR3" : "start"
 )
 
-"What started a column generation phase of `solve_node!`, for the Branch column."
-phase_note(phase::NamedTuple) = (
-    phase.phase == :ngroute ? "+$(phase.change) ng entries" :
-    phase.phase == :two_path ? "+$(phase.change) 2-path cuts" :
-    phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
-)
-
 "Clear the status line of the branch-and-price log."
 clear_status_line() = print("\r\e[2K")
 
@@ -917,9 +899,15 @@ function branch_and_price(
             if live
                 clear_status_line()
             end
+            # What started the phase, for the Branch column
+            note = (
+                phase.phase == :ngroute ? "+$(phase.change) ng entries" :
+                phase.phase == :two_path ? "+$(phase.change) 2-path cuts" :
+                phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
+            )
             println(format_row(
                 node, phase_label(phase.phase), phase, node_bounds..., time() - start_time,
-                phase_note(phase),
+                note,
             ))
         end
         result = solve_node!(
