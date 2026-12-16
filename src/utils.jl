@@ -1856,8 +1856,8 @@ end
     add_label_to_collection!(collection, label, dominates)
 
 Add `label` to `collection`, the nondominated labels at one node sorted by
-`get_vkey` (so by reduced cost first), unless a label in it dominates
-`label`; remove the labels that `label` dominates, marking them `dominated`.
+`get_label_priority_key` (so by reduced cost first), unless a label in it
+dominates `label`; remove the labels that `label` dominates, marking them `dominated`.
 Return whether `label` was added. `dominates(l1, l2)` is the dominance test of
 the labeling algorithm.
 
@@ -1890,7 +1890,11 @@ function add_label_to_collection!(
         end
     end
     resize!(collection, n_kept)
-    insert!(collection, searchsortedfirst(collection, label; by = get_vkey), label)
+    insert!(
+        collection,
+        searchsortedfirst(collection, label; by = get_label_priority_key),
+        label,
+    )
     return true
 end
 
@@ -1898,8 +1902,8 @@ end
     initialize_unexplored_states(exploration_method, K, L)
 
 The queue of labels of type `L` still to be extended. `BestFirst()` pops the
-label with the smallest key `get_vkey(label)`, of type `K`; `BreadthFirst()`
-pops labels in the order they were pushed.
+label with the smallest key `get_label_priority_key(label)`, of type `K`;
+`BreadthFirst()` pops labels in the order they were pushed.
 """
 function initialize_unexplored_states(
     ::BestFirst,
@@ -1921,7 +1925,7 @@ pop_unexplored_label!(unexplored_states::BinaryHeap) = last(pop!(unexplored_stat
 pop_unexplored_label!(unexplored_states::Vector{<:Label}) = popfirst!(unexplored_states)
 
 function push_unexplored_label!(unexplored_states::BinaryHeap, label::Label)
-    return push!(unexplored_states, (get_vkey(label), label))
+    return push!(unexplored_states, (get_label_priority_key(label), label))
 end
 
 function push_unexplored_label!(
@@ -1958,9 +1962,10 @@ get_current_node_of_label(::LabelExtension, label::Label) = label.nodes[end]
     run_label_setting!(labels, unexplored_states, ext; start_time, time_limit)
 
 Extend the labels in `unexplored_states` until none are left, keeping in
-`labels[node]` the nondominated labels at each node, sorted by `get_vkey` (so
-by reduced cost first). Labels dominated after they were queued are skipped. Return `true` if the
-time limit, counted from `start_time`, was reached.
+`labels[node]` the nondominated labels at each node, sorted by
+`get_label_priority_key` (so by reduced cost first). Labels dominated after
+they were queued are skipped. Return `true` if the time limit, counted from
+`start_time`, was reached.
 """
 function run_label_setting!(
     labels::Dict{Int, Vector{L}},

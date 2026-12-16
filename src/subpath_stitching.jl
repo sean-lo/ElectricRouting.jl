@@ -40,7 +40,7 @@ function Base.show(io::IO, s::SubpathLabel)
 end
 
 # Priority of a label in best-first labeling: smallest first
-get_vkey(s::SubpathLabel) = (
+get_label_priority_key(s::SubpathLabel) = (
     # Necessary for sorting purposes
     s.cost, 
     # Helpful for sorting purposes
@@ -101,7 +101,7 @@ function Base.show(io::IO, p::PPathLabel)
 end
 
 # Priority of a label in best-first labeling: smallest first
-get_vkey(p::PPathLabel) = (
+get_label_priority_key(p::PPathLabel) = (
     # Necessary for sorting purposes
     p.cost,
     # Helpful for sorting purposes
@@ -275,7 +275,7 @@ function compute_new_subpath(
     return (true, new_subpath)
 end
 
-function subpath_dominates(
+function check_subpath_dominates(
     s1::SubpathLabel, 
     s2::SubpathLabel,
     settings::ProblemSettings,
@@ -366,7 +366,7 @@ function check_label_dominates(
     s1::SubpathLabel,
     s2::SubpathLabel,
 )
-    return subpath_dominates(s1, s2, ext.settings, ext.cuts)
+    return check_subpath_dominates(s1, s2, ext.settings, ext.cuts)
 end
 
 function check_keep_extending(
@@ -437,7 +437,7 @@ function generate_subpath_labels_from_node(
 end
 
 """
-    generate_subpath_labels_all(data, graph, modified_costs, settings,
+    generate_all_subpath_labels(data, graph, modified_costs, settings,
         ng_neighborhoods, cuts; ...)
 
 Subpath labeling from the start depots (`get_start_depots`) and from every
@@ -449,7 +449,7 @@ that node joins the queue, unless it has been queued before. Path labels
 reach a station only along a subpath, and are not extended at depots, so
 the subpaths from other nodes are never used.
 """
-function generate_subpath_labels_all(
+function generate_all_subpath_labels(
     data::EVRPData,
     graph::EVRPGraph,
     modified_costs::Matrix{Float64},
@@ -532,7 +532,7 @@ function create_new_path_label(
     )
 end
 
-function check_path_ngroute(
+function check_and_extend_path_ngroute(
     path_fset::BitVector,
     node::Int,
     subpath_fset::BitVector,
@@ -659,7 +659,7 @@ function compute_new_path(
     end
 
     # ng-route
-    (feasible, new_path_ng_fset) = check_path_ngroute(
+    (feasible, new_path_ng_fset) = check_and_extend_path_ngroute(
         current_path.ng_fset, 
         current_node,
         s.ng_fset,
@@ -701,7 +701,7 @@ function compute_new_path(
 end
 
 
-function ppath_dominates(
+function check_ppath_dominates(
     p1::PPathLabel, 
     p2::PPathLabel,
     settings::ProblemSettings,
@@ -790,7 +790,7 @@ function check_label_dominates(
     p1::PPathLabel,
     p2::PPathLabel,
 )
-    return ppath_dominates(p1, p2, ext.settings, ext.cuts)
+    return check_ppath_dominates(p1, p2, ext.settings, ext.cuts)
 end
 
 function check_keep_extending(
@@ -848,7 +848,7 @@ function generate_path_labels_from_node(
 end
 
 
-function generate_path_labels_all(
+function generate_all_path_labels(
     data::EVRPData, 
     graph::EVRPGraph,
     subpath_labels::Dict{
@@ -1046,7 +1046,7 @@ function solve_pricing_problem(
 
     cuts = prepare_cuts(λ, data.n_nodes)
 
-    (timed_out, subpath_labels_time, subpath_labels) = generate_subpath_labels_all(
+    (timed_out, subpath_labels_time, subpath_labels) = generate_all_subpath_labels(
         data,
         graph,
         modified_costs,
@@ -1072,7 +1072,7 @@ function solve_pricing_problem(
         )
     end
 
-    (timed_out, path_labels_time, path_labels) = generate_path_labels_all(
+    (timed_out, path_labels_time, path_labels) = generate_all_path_labels(
         data,
         graph,
         subpath_labels,

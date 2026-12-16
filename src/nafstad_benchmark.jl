@@ -42,7 +42,7 @@ Base.@kwdef mutable struct NPathLabel <: Label
 end
 
 # Priority of a label in best-first labeling: smallest first
-get_vkey(p::NPathLabel) = (
+get_label_priority_key(p::NPathLabel) = (
     # Necessary for sorting purposes
     p.cost,
     # Helpful for sorting purposes: earliest departure, largest state of charge
