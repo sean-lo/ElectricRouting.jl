@@ -262,9 +262,6 @@ function select_branching_decisions(
     levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS,
     tol::Float64 = 1e-6,
 )
-    check_branching_levels(levels)
-    flows = arc_flows(paths)
-
     function get_branching_candidates_at_level(level::Symbol)
         if level == :routes_used
             return [(:routes_used, arcs_out_of_depots(data))]
@@ -282,6 +279,8 @@ function select_branching_decisions(
         return [(:arc_flow, Set([a])) for a in sort(collect(keys(flows))) if a[1] != a[2]]
     end
 
+    check_branching_levels(levels)
+    flows = arc_flows(paths)
     for candidates in get_branching_candidates_at_level.(levels)
         best = nothing
         best_fractional_part = tol
@@ -782,6 +781,74 @@ function branch_and_price(
     verbose::Integer = 1,
     instance_name::String = "",
 )
+    remaining_time() = bp_options.time_limit - (time() - start_time)
+
+    # Make the solution with column values `z_values` the incumbent if it is valid and better
+    function update_incumbent!(z_values)
+        solution = get_integral_solution_from_column_values(z_values, rmp, data, settings)
+        if isnothing(solution)
+            return false
+        end
+        (cost, paths) = solution
+        if cost ≥ upper_bound - 1e-6
+            return false
+        end
+        upper_bound = cost
+        incumbent = paths
+        return true
+    end
+
+    # Rows of the log while `node` is solved; `node_bounds` are the bounds and
+    # open nodes when it started
+    function show_status_line(
+        it,
+        node::BPNode,
+        node_bounds::Tuple{Float64, Float64, Int},
+    )
+        if time() - last_status_time[] < 0.2
+            return
+        end
+        last_status_time[] = time()
+        row = format_log_row(
+            node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
+            "$(it.n_columns) columns (+$(it.n_new_columns))",
+        )
+        # Cut to the terminal width: a wrapped line cannot be rewritten in place
+        print("\r\e[2K", first(row, displaysize(stdout)[2] - 1))
+        flush(stdout)
+    end
+
+    function print_iteration_row(
+        it,
+        node::BPNode,
+        node_bounds::Tuple{Float64, Float64, Int},
+    )
+        println(format_log_row(
+            node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
+            "$(it.n_columns) columns (+$(it.n_new_columns))",
+        ))
+    end
+
+    function print_phase_row(
+        phase,
+        node::BPNode,
+        node_bounds::Tuple{Float64, Float64, Int},
+    )
+        if live
+            clear_status_line()
+        end
+        # What started the phase, for the Branch column
+        note = (
+            phase.phase == :ngroute ? "+$(phase.change) ng entries" :
+            phase.phase == :two_path ? "+$(phase.change) 2-path cuts" :
+            phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
+        )
+        println(format_log_row(
+            node, column_generation_phase_label(phase.phase), phase, node_bounds..., time() - start_time,
+            note,
+        ))
+    end
+
     start_time = time()
     settings = ProblemSettings(
         use_load = use_load,
@@ -837,7 +904,6 @@ function branch_and_price(
     last_ip_heuristic_node = 0  # value of `n_nodes` when the IP heuristic last ran
     status = :optimal
     node_log = NamedTuple[]
-    remaining_time() = bp_options.time_limit - (time() - start_time)
     # The status line is rewritten in place, so it is shown only on a terminal,
     # and not with a row per iteration
     live = (
@@ -845,21 +911,6 @@ function branch_and_price(
         && stdout isa Base.TTY
     )
     last_status_time = Ref(-Inf)
-
-    # Make the solution with column values `z_values` the incumbent if it is valid and better
-    function update_incumbent!(z_values)
-        solution = get_integral_solution_from_column_values(z_values, rmp, data, settings)
-        if isnothing(solution)
-            return false
-        end
-        (cost, paths) = solution
-        if cost ≥ upper_bound - 1e-6
-            return false
-        end
-        upper_bound = cost
-        incumbent = paths
-        return true
-    end
 
     if bp_options.verbose ≥ 1
         print_branch_and_price_run_details(data, graph, settings, options, bp_options; instance_name = instance_name, root_decisions = root_decisions)
@@ -889,40 +940,6 @@ function branch_and_price(
             length(open_nodes),
         )
         last_status_time[] = -Inf
-        function show_status_line(it)
-            if time() - last_status_time[] < 0.2
-                return
-            end
-            last_status_time[] = time()
-            row = format_log_row(
-                node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
-                "$(it.n_columns) columns (+$(it.n_new_columns))",
-            )
-            # Cut to the terminal width: a wrapped line cannot be rewritten in place
-            print("\r\e[2K", first(row, displaysize(stdout)[2] - 1))
-            flush(stdout)
-        end
-        function print_iteration_row(it)
-            println(format_log_row(
-                node, column_generation_phase_label(it.phase), it, node_bounds..., time() - start_time,
-                "$(it.n_columns) columns (+$(it.n_new_columns))",
-            ))
-        end
-        function print_phase_row(phase)
-            if live
-                clear_status_line()
-            end
-            # What started the phase, for the Branch column
-            note = (
-                phase.phase == :ngroute ? "+$(phase.change) ng entries" :
-                phase.phase == :two_path ? "+$(phase.change) 2-path cuts" :
-                phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
-            )
-            println(format_log_row(
-                node, column_generation_phase_label(phase.phase), phase, node_bounds..., time() - start_time,
-                note,
-            ))
-        end
         result = solve_node!(
             rmp, data, g, settings, options, ng_neighborhoods,
             ;
@@ -930,10 +947,14 @@ function branch_and_price(
             SR3_tailing_off_tol = bp_options.SR3_tailing_off_tol,
             cutoff = objective_cutoff_for_improvement(upper_bound),
             time_limit = remaining_time(),
-            on_phase = bp_options.verbose ≥ 3 ? print_phase_row : nothing,
+            on_phase = (
+                bp_options.verbose ≥ 3 ? (phase -> print_phase_row(phase, node, node_bounds)) :
+                nothing
+            ),
             on_iteration = (
-                bp_options.verbose ≥ 4 ? print_iteration_row :
-                live ? show_status_line : nothing
+                bp_options.verbose ≥ 4 ? (it -> print_iteration_row(it, node, node_bounds)) :
+                live ? (it -> show_status_line(it, node, node_bounds)) :
+                nothing
             ),
         )
         n_nodes += 1
