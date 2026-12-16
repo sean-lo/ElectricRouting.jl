@@ -9,8 +9,6 @@ using Graphs
 using LinearAlgebra
 using Accessors: setproperties
 using Plots
-using ColorSchemes
-using CSV
 using DataFrames
 
 abstract type Label end
@@ -585,91 +583,6 @@ function compute_subpath_cost(
     return travel_cost
 end
 
-function compute_subpath_modified_cost(
-    data::EVRPData,
-    s::Subpath,
-    κ::Dict{Int, Float64},
-    μ::Dict{Int, Float64},
-    ν::Vector{Float64}, 
-    ;
-    verbose::Bool = false,
-)
-    reduced_cost = compute_subpath_cost(data, s)
-    if verbose
-        @printf("Subpath cost: \t\t%11.3f\n", reduced_cost)
-    end
-
-    service_cost = 0.0
-    for (j, c) in enumerate(s.served)
-        service_cost += (c * -ν[j])
-    end
-    if verbose
-        @printf("Service cost: \t\t%11.3f\n", service_cost)
-    end
-    reduced_cost += service_cost
-
-    if s.starting_node in data.N_depots
-        if (
-            s.starting_time == 0.0
-            && s.starting_charge == data.B
-        )
-            if verbose
-                @printf("Starting depot cost: \t%11.3f\n", (- κ[s.starting_node]))
-            end
-            reduced_cost = reduced_cost - κ[s.starting_node]
-        end
-    end
-
-    if s.current_node in data.N_depots
-        if verbose
-            @printf("Ending depot cost: \t%11.3f\n", ( - μ[s.current_node]))
-        end
-        reduced_cost = reduced_cost - μ[s.current_node]
-    end
-
-    if verbose
-        @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
-    end
-
-    return reduced_cost
-end
-
-function compute_subpath_costs(
-    data::EVRPData,
-    all_subpaths::Dict{
-        StatePair, 
-        Vector{Subpath},
-    },
-    M::Int = Int(1e10),
-    ;
-)
-    subpath_costs = Dict(
-        key => Int[
-            compute_subpath_cost(data, s, M;)
-            for s in all_subpaths[key]
-        ]
-        for key in keys(all_subpaths)
-    )
-    return subpath_costs
-end
-
-function compute_subpath_service(
-    data::EVRPData,
-    all_subpaths::Dict{
-        StatePair, 
-        Vector{Subpath},
-    },
-)
-    subpath_service = Dict(
-        (key, i) => Int[
-            s.served[i]
-            for s in all_subpaths[key]
-        ]
-        for key in keys(all_subpaths), i in 1:data.n_customers
-    )
-    return subpath_service
-end
-
 function compute_path_cost(
     data::EVRPData,
     p::Path,
@@ -687,102 +600,6 @@ function compute_path_cost(
     end
     
     return subpath_costs
-end
-
-function compute_path_modified_cost(
-    data::EVRPData,
-    p::Path,
-    κ::Dict{Int, Float64},
-    μ::Dict{Int, Float64},
-    ν::Vector{Float64}, 
-    ;
-    verbose::Bool = false,
-)
-    reduced_cost = 0.0
-    for s in p.subpaths
-        reduced_cost += compute_subpath_modified_cost(
-            data, s,
-            κ, μ, ν,
-            verbose = verbose,
-        )
-    end
-
-    if verbose
-        @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
-    end
-
-    return reduced_cost
-end
-
-function compute_path_modified_cost(
-    data::EVRPData,
-    p::Path,
-    κ::Dict{Int, Float64},
-    μ::Dict{Int, Float64},
-    ν::Vector{Float64}, 
-    λ::Dict{NTuple{3, Int}, Float64},
-    ;
-    verbose::Bool = false,
-)
-    reduced_cost = 0.0
-    for s in p.subpaths
-        reduced_cost += compute_subpath_modified_cost(
-            data, s,
-            κ, μ, ν,
-            verbose = verbose,
-        )
-    end
-    SR3_costs = sum(
-        [val * compute_SR3_coefficient(p, S)
-        for (S, val) in pairs(λ)],
-        init=0.0,
-    )
-    if verbose
-        @printf("SR3 costs: \t\t%11.3f\n", SR3_costs)
-    end
-    reduced_cost += SR3_costs
-
-    if verbose
-        @printf("Total modified cost: \t%11.3f\n\n", reduced_cost)
-    end
-
-    return reduced_cost
-end
-
-function compute_path_costs(
-    data::EVRPData,
-    all_paths::Dict{
-        StatePair, 
-        Vector{Path},
-    },
-    M::Int = Int(1e10),
-    ;
-)
-    path_costs = Dict(
-        key => Int[
-            compute_path_cost(data, p, M;)
-            for p in all_paths[key]
-        ]
-        for key in keys(all_paths)
-    )
-    return path_costs
-end
-
-function compute_path_service(
-    data::EVRPData,
-    all_paths::Dict{
-        StatePair, 
-        Vector{Path},
-    },
-)
-    path_service = Dict(
-        (key, i) => Int[
-            p.served[i]
-            for p in all_paths[key]
-        ]
-        for key in keys(all_paths), i in 1:data.n_customers
-    )
-    return path_service
 end
 
 """
@@ -1431,31 +1248,6 @@ end
 function create_pruned_edges(
     data::EVRPData,
     k::Int,
-)
-    A = Set{Tuple{Int, Int}}()
-    # 1. include self-loops in depots
-    union!(A, [(i, i) for i in data.N_depots])
-    # 2. include all pairs between depots and charging stations
-    union!(A, [(i, j) for (i, j) in permutations(data.N_depots_charging, 2)])
-    # 3. for each depot or charging station, include edges to and from nearest k customers
-    for node in data.N_depots_charging
-        closest_customers = sortperm(data.t[node, data.N_customers])[1:k]
-        union!(A, [(node, i) for i in closest_customers])
-        union!(A, [(i, node) for i in closest_customers])
-    end
-    # 4. for each customer, include edges to and from nearest k customers (excluding themselves)
-    for node in data.N_customers
-        closest_customers = setdiff(sortperm(data.t[node, data.N_customers])[1:k], node)
-        union!(A, [(node, i) for i in closest_customers])
-        union!(A, [(i, node) for i in closest_customers])
-    end
-
-    return A
-end
-
-function create_pruned_edges(
-    data::EVRPData,
-    k::Int,
     modified_costs::Matrix{Float64},
 )
     A = Set{Tuple{Int, Int}}()
@@ -1528,58 +1320,6 @@ function generate_time_windows(
     β = α .+ time_window_widths
 
     return (α, β)
-end
-
-function generate_times(
-    T::Int,
-    n_customers::Int,
-    seed::Int,
-    batch::Int,
-    permissiveness::Float64 = 0.4,
-)
-    if n_customers % batch != 0
-        error()
-    end
-    times_dist = Uniform(0.0, T)
-    α = zeros(Int, n_customers)
-    β = zeros(Int, n_customers)
-
-    Random.seed!(seed)
-    for batch_ind in 1:(n_customers ÷ batch)
-        inds = collect((batch_ind-1)*batch+1:batch_ind*batch)
-        while true
-            times = Int.(round.(sort(rand(times_dist, 2 * batch))))
-            start_times = times[1:end÷2]
-            end_times = times[end÷2+1:end]
-            if all(
-                (end_times .- start_times) ./ T .> permissiveness
-            )
-                α[inds] = start_times
-                β[inds] = end_times
-                break
-            end
-        end
-    end
-    return α, β
-end
-
-function charge_to_specified_level(
-    starting_charge::Int, 
-    desired_end_charge::Int, 
-    starting_time::Int, 
-)
-    """
-    For a given starting charge, desired end charge, and starting time,
-    compute the charged amount, end time, and end charge after charging.
-
-    Note: assumes that 1 unit of charge takes 1 unit of time.
-    """
-    if desired_end_charge ≤ starting_charge
-        return (0, starting_time, starting_charge)
-    end
-    delta = desired_end_charge - starting_charge
-    end_time = starting_time + delta
-    return (delta, end_time, desired_end_charge)
 end
 
 function compute_ngroute_neighborhoods(
@@ -2162,38 +1902,4 @@ function plot_instance(
         end
     end
     return p
-end
-
-function compute_path_metrics(
-    some_paths::Dict{T, Vector{Path}},
-) where T
-    total_subpath_length = 0.0
-    num_subpaths = 0.0
-    total_path_length = 0.0
-    num_paths = 0.0
-    total_ps_length = 0.0
-    for path_l in values(some_paths)
-        for p in path_l
-            if (
-                length(p.subpaths) == 1 
-                && (
-                    p.subpaths[1].artificial # artificial path
-                    # || length(p.subpaths[1].arcs) == 1 # path from depot to depot
-                )
-            )
-                continue
-            end
-            total_subpath_length += sum(sum(s.served) + 1 for s in p.subpaths) 
-            num_subpaths += length(p.subpaths)
-            total_path_length += sum(p.served) + length(p.subpaths)
-            num_paths += 1
-            total_ps_length += length(p.subpaths)
-        end
-    end
-
-    return Dict(
-        "mean_subpath_length" => total_subpath_length / num_subpaths,
-        "mean_path_length" => total_path_length / num_paths,
-        "mean_ps_length" => total_ps_length / num_paths,
-    )
 end
