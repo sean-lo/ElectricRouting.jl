@@ -578,7 +578,7 @@ function print_branch_and_price_run_details(
         ? "outdegrees $(options.prune_graph_outdegree_sequence)"
         : "no"
     ))
-    line("ng-route neighborhood size", "$(customer_ngroute_neighborhood_size(data, options)) (customers), $(options.ngroute_neighborhood_charging_size) (charging), adaptive")
+    line("ng-route neighborhood size", "$(get_customer_ngroute_neighborhood_size(data, options)) (customers), $(options.ngroute_neighborhood_charging_size) (charging), adaptive")
     if options.use_two_path_cuts
         line("2-path cuts per round", "at most $(options.max_two_path_cuts), on sets of at most $(options.max_two_path_set_size) vertices")
     else

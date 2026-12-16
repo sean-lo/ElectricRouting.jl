@@ -270,7 +270,7 @@ function compute_new_bpath(
         ng_fset = copy(current_path.ng_fset),
         cut_flabels = copy(current_path.cut_flabels),
     )
-    ngroute_update_fset!(new_path, next_node, ng_neighborhoods)
+    update_ngroute_fset!(new_path, next_node, ng_neighborhoods)
     update_cut_labels!(new_path, next_node, cuts)
 
     return (true, new_path)
@@ -291,7 +291,7 @@ function bpath_dominates(
     cuts::CutFamily,
 )
     # Reduced cost comparison (depends on cuts)
-    if !cost_dominates(p1, p2, cuts)
+    if !check_cost_dominates(p1, p2, cuts)
         return false
     end
     # Load
@@ -317,14 +317,14 @@ function bpath_dominates(
         return false
     end
     # ng-route resources
-    return bitvector_dominates(p1.ng_fset, p2.ng_fset)
+    return check_bitvector_dominates(p1.ng_fset, p2.ng_fset)
 end
 
 """
     BPathExtension
 
 Extension of linear-charging path labels along graph arcs, for
-`label_setting!`. Labels whose earliest time `time_mincharge` exceeds
+`run_label_setting!`. Labels whose earliest time `time_mincharge` exceeds
 `time_threshold` are kept but not extended (the midpoint of bidirectional
 labeling; `Inf` for monodirectional labeling).
 """
@@ -338,16 +338,16 @@ struct BPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     time_threshold::Float64
 end
 
-label_successors(ext::BPathExtension, node::Int, ::BPathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
+get_label_successors(ext::BPathExtension, node::Int, ::BPathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
 
 extend_label(ext::BPathExtension, p::BPathLabel, node::Int, next_node::Int) = compute_new_bpath(
     p, ext.data, ext.modified_costs, node, next_node,
     ext.settings, ext.ng_neighborhoods, ext.cuts,
 )
 
-label_dominates(ext::BPathExtension, p1::BPathLabel, p2::BPathLabel) = bpath_dominates(p1, p2, ext.settings, ext.cuts)
+check_label_dominates(ext::BPathExtension, p1::BPathLabel, p2::BPathLabel) = bpath_dominates(p1, p2, ext.settings, ext.cuts)
 
-keep_extending(ext::BPathExtension, node::Int, p::BPathLabel) = (
+check_keep_extending(ext::BPathExtension, node::Int, p::BPathLabel) = (
     !(node in ext.data.N_depots)
     && p.time_mincharge ≤ ext.time_threshold
 )
@@ -378,13 +378,13 @@ function generate_bpath_labels_from_node(
         current_node => BPathLabel[]
         for current_node in data.N_nodes
     )
-    unexplored_states = new_unexplored_states(pricing_exploration_method, BPATH_VKEY_TYPE, BPathLabel)
+    unexplored_states = initialize_unexplored_states(pricing_exploration_method, BPATH_VKEY_TYPE, BPathLabel)
 
-    p = create_new_bpath_label(starting_node, data; n_cuts = num_cuts(cuts))
+    p = create_new_bpath_label(starting_node, data; n_cuts = count_cuts(cuts))
     push!(path_labels[starting_node], p)
     push_unexplored_label!(unexplored_states, p)
     ext = BPathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts, time_threshold)
-    timed_out = label_setting!(
+    timed_out = run_label_setting!(
         path_labels, unexplored_states, ext;
         start_time = start_time, time_limit = time_limit,
     )
@@ -394,7 +394,7 @@ end
 """
     generate_bpath_labels_all(data, graph, modified_costs, settings, ng_neighborhoods, cuts; ...)
 
-Monodirectional labeling from every start depot (`start_depots`): the
+Monodirectional labeling from every start depot (`get_start_depots`): the
 master fixes the routes from the other depots to 0. Returns `(timed_out,
 time taken, labels)` with `labels[start_depot][end_depot]` the nondominated
 labels of complete routes; the empty route at a depot has nodes
@@ -421,7 +421,7 @@ function generate_bpath_labels_all(
         }
     }()
 
-    for starting_node in start_depots(data)
+    for starting_node in get_start_depots(data)
         (timed_out, all_path_labels[starting_node]) = generate_bpath_labels_from_node(
             data, graph, modified_costs, starting_node,
             settings, ng_neighborhoods, cuts,
@@ -638,7 +638,7 @@ function solve_pricing_problem(
         length(negative_path_labels),
         0.0, # subpath_labels_time
         path_labels_time,
-        min_reduced_costs(path_labels),
+        compute_min_reduced_costs(path_labels),
     )
 end
 
@@ -761,10 +761,10 @@ function merge_bpath_labels(
                             if settings.use_load && p.load + b.load > data.C
                                 continue
                             end
-                            if bitvectors_intersect(p.ng_fset, b.ng_fset)
+                            if check_bitvectors_intersect(p.ng_fset, b.ng_fset)
                                 continue
                             end
-                            cost += concat_cut_cost(p, b, cuts)
+                            cost += compute_concat_cut_cost(p, b, cuts)
                             if cost ≥ best_cost
                                 continue
                             end
@@ -803,7 +803,7 @@ function replay_bpath(
     ng_neighborhoods::BitMatrix,
     cuts::CutFamily,
 )
-    p = create_new_bpath_label(nodes[1], data; n_cuts = num_cuts(cuts))
+    p = create_new_bpath_label(nodes[1], data; n_cuts = count_cuts(cuts))
     for k in 2:length(nodes)
         (feasible, p) = compute_new_bpath(
             p, data, modified_costs, nodes[k-1], nodes[k],
@@ -821,7 +821,7 @@ end
 
 Bidirectional labeling of Desaulniers et al. (2016, Section 4.1.2) for
 partial recharges with linear charging. Forward labels from each start depot
-(`start_depots`) are extended while their earliest time is at most the
+(`get_start_depots`) are extended while their earliest time is at most the
 midpoint T/2; backward labels are forward labels of the reversed instance
 (`reverse_data`, `reverse_graph`, transposed modified costs) from every
 depot, as `v_end` only bounds the routes ending at a depot from below, and
@@ -860,7 +860,7 @@ function solve_pricing_problem(
     fwd_labels = Dict{Int, Dict{Int, Vector{BPathLabel}}}()
     bwd_labels = Dict{Int, Dict{Int, Vector{BPathLabel}}}()
     timed_out = false
-    for depot in start_depots(data)
+    for depot in get_start_depots(data)
         (timed_out, fwd_labels[depot]) = generate_bpath_labels_from_node(
             data, graph, modified_costs, depot,
             settings, ng_neighborhoods, cuts,

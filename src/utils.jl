@@ -257,13 +257,13 @@ function EVRPData(
 end
 
 """
-    start_depots(data::EVRPData)
+    get_start_depots(data::EVRPData)
 
 The depots where at least one vehicle starts (`v_start > 0`). The master
 fixes the routes from any other depot to 0, so only these depots start
 routes in pricing.
 """
-start_depots(data::EVRPData) = [d for d in data.N_depots if get(data.v_start, d, 0) > 0]
+get_start_depots(data::EVRPData) = [d for d in data.N_depots if get(data.v_start, d, 0) > 0]
 
 """
     assign_vehicles(v_start::Dict{Int, Int})
@@ -329,8 +329,8 @@ function set_vehicles(
     v_start::Union{AbstractDict{Int, Int}, AbstractVector{Int}},
     v_end::Union{AbstractDict{Int, Int}, AbstractVector{Int}} = data.v_end,
 )
-    v_start = depot_counts(data, v_start)
-    v_end = depot_counts(data, v_end)
+    v_start = build_depot_counts(data, v_start)
+    v_end = build_depot_counts(data, v_end)
     n_vehicles = sum(values(v_start))
     if n_vehicles ≤ 0
         error("v_start has no vehicles")
@@ -364,21 +364,21 @@ function set_n_vehicles(data::EVRPData, n_vehicles::Int)
 end
 
 """
-    depot_counts(data::EVRPData, counts)
+    build_depot_counts(data::EVRPData, counts)
 
 `counts` as a `Dict` from each depot node of `data` to a nonnegative count.
 `counts` is either a `Dict` keyed by depot node (a depot left out gets 0) or
 a vector of counts in the order of `data.N_depots`.
 """
-function depot_counts(data::EVRPData, counts::AbstractDict{Int, Int})
+function build_depot_counts(data::EVRPData, counts::AbstractDict{Int, Int})
     extra = setdiff(keys(counts), data.N_depots)
     if !isempty(extra)
         error("not depots: $(sort(collect(extra))); depots are $(data.N_depots)")
     end
-    return depot_counts(data, [get(counts, depot, 0) for depot in data.N_depots])
+    return build_depot_counts(data, [get(counts, depot, 0) for depot in data.N_depots])
 end
 
-function depot_counts(data::EVRPData, counts::AbstractVector{Int})
+function build_depot_counts(data::EVRPData, counts::AbstractVector{Int})
     if length(counts) != data.n_depots
         error("got $(length(counts)) counts for $(data.n_depots) depots")
     end
@@ -475,7 +475,7 @@ generated paths with negative reduced cost (keyed by their start and end
 states), the number of negative-reduced-cost path labels, the time spent
 generating subpath labels (0 for path-based labeling) and path labels, and
 the minimum reduced cost of the routes from each start depot (see
-`min_reduced_costs`; empty if timed out).
+`compute_min_reduced_costs`; empty if timed out).
 """
 struct PricingResult
     timed_out::Bool
@@ -490,7 +490,7 @@ struct PricingResult
 end
 
 """
-    min_reduced_costs(all_path_labels)
+    compute_min_reduced_costs(all_path_labels)
 
 Minimum reduced cost of the routes from each start depot, given the
 nondominated path labels `all_path_labels[start_depot][end_depot]` at the
@@ -498,7 +498,7 @@ end of labeling (each sorted by reduced cost, cut duals included). The
 empty route at a start depot is among the labels, with reduced cost 0, so
 the minimum is at most 0 at depots where it is kept.
 """
-function min_reduced_costs(
+function compute_min_reduced_costs(
     all_path_labels::Dict{Int, Dict{Int, Vector{L}}},
 ) where {L <: Label}
     return Dict{Int, Float64}(
@@ -810,7 +810,7 @@ function generate_locations(
     data_dir::String = "data/",
     pr::Float64 = 100.0,
 )
-    function complex_coords(
+    function compute_circle_coords(
         n::Int,
         xmin::Float64 = -1.0,
         xmax::Float64 = 1.0,
@@ -825,7 +825,7 @@ function generate_locations(
         return [xmin; ymin] .+ unit_coords .* [xmax - xmin; ymax - ymin]
     end
 
-    function get_rectangle(
+    function get_rectangle_dimensions(
         n::Int,
     )
         a = Int(ceil(sqrt(n)))
@@ -837,7 +837,7 @@ function generate_locations(
         return a, b
     end
 
-    function grid_coords(
+    function compute_grid_coords(
         a::Int,
         b::Int,
         xmin::Float64 = -1.0,
@@ -856,7 +856,7 @@ function generate_locations(
         )
     end
 
-    function circle_packing_coords(
+    function read_circle_packing_coords(
         n::Int,
         xmin::Float64 = -1.0,
         xmax::Float64 = 1.0,
@@ -876,7 +876,7 @@ function generate_locations(
         return [xmin; ymin] .+ unit_coords .* [xmax - xmin; ymax - ymin]
     end
 
-    function complex_coords_random(
+    function sample_polar_coords(
         n::Int, 
         seed::Int,
         xmin::Float64 = -1.0,
@@ -907,7 +907,7 @@ function generate_locations(
     # unit squares of the box, y varying fastest); a draw closer than
     # `customer_spread` to a column of `fixed_coords` or to an earlier customer
     # is redrawn.
-    function uniform_coords_random(
+    function sample_uniform_coords_in_blocks(
         n::Int,
         seed::Int,
         xmin::Float64,
@@ -946,38 +946,38 @@ function generate_locations(
     end
 
     if depot_pattern == "circular"
-        depot_coords = complex_coords(n_depots, xmin, xmax, ymin, ymax)
+        depot_coords = compute_circle_coords(n_depots, xmin, xmax, ymin, ymax)
     elseif depot_pattern == "grid"
-        (a, b) = get_rectangle(n_depots)
-        depot_coords = grid_coords(a, b, xmin, xmax, ymin, ymax)
+        (a, b) = get_rectangle_dimensions(n_depots)
+        depot_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
     elseif depot_pattern == "circular_packing"
-        depot_coords = circle_packing_coords(n_depots, xmin, xmax, ymin, ymax, data_dir = data_dir)
+        depot_coords = read_circle_packing_coords(n_depots, xmin, xmax, ymin, ymax, data_dir = data_dir)
     end
     if separate_source_sink
         depot_coords = hcat(depot_coords, depot_coords)
     end
     
     if charging_pattern == "circular"
-        charging_coords = complex_coords(n_depots, xmin, xmax, ymin, ymax)
+        charging_coords = compute_circle_coords(n_depots, xmin, xmax, ymin, ymax)
     elseif charging_pattern == "grid"
-        (a, b) = get_rectangle(n_charging)
-        charging_coords = grid_coords(a, b, xmin, xmax, ymin, ymax)
+        (a, b) = get_rectangle_dimensions(n_charging)
+        charging_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
     elseif charging_pattern == "grid_clipped"
         a = Int(xmax - xmin + 1)
         b = Int(ymax - ymin + 1)
-        charging_coords = grid_coords(a, b, xmin, xmax, ymin, ymax)
+        charging_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
         charging_coords = hcat(setdiff(eachcol(charging_coords), [[xmin, ymin], [xmin, ymax], [xmax, ymin], [xmax, ymax]])...)
     elseif charging_pattern == "circular_packing"
-        charging_coords = circle_packing_coords(n_depots, xmin, xmax, ymin, ymax, data_dir = data_dir)
+        charging_coords = read_circle_packing_coords(n_depots, xmin, xmax, ymin, ymax, data_dir = data_dir)
     end
 
     if customer_pattern == "random_box"
-        customer_coords = uniform_coords_random(
+        customer_coords = sample_uniform_coords_in_blocks(
             n_customers, seed, xmin, xmax, ymin, ymax, customer_spread,
             hcat(depot_coords, charging_coords),
         )
     elseif customer_pattern == "random_uniform_polar"
-        customer_coords = complex_coords_random(n_customers, seed, xmin, xmax, ymin, ymax, customer_spread)
+        customer_coords = sample_polar_coords(n_customers, seed, xmin, xmax, ymin, ymax, customer_spread)
     end
 
     customer_coords .*= pr
@@ -1565,12 +1565,12 @@ function compute_ngroute_neighborhoods(
 end
 
 """
-    customer_ngroute_neighborhood_size(data, options::CGOptions)
+    get_customer_ngroute_neighborhood_size(data, options::CGOptions)
 
 `options.ngroute_neighborhood_size`, or ⌈√(number of customers)⌉ if it is
 `nothing`.
 """
-customer_ngroute_neighborhood_size(data::EVRPData, options::CGOptions) = something(
+get_customer_ngroute_neighborhood_size(data::EVRPData, options::CGOptions) = something(
     options.ngroute_neighborhood_size, Int(ceil(sqrt(data.n_customers))),
 )
 
@@ -1578,18 +1578,18 @@ customer_ngroute_neighborhood_size(data::EVRPData, options::CGOptions) = somethi
     compute_ngroute_neighborhoods(data, options::CGOptions)
 
 The initial ng-neighborhoods given by `options`: see
-`customer_ngroute_neighborhood_size` and
+`get_customer_ngroute_neighborhood_size` and
 `options.ngroute_neighborhood_charging_size`.
 """
 function compute_ngroute_neighborhoods(data::EVRPData, options::CGOptions)
     return compute_ngroute_neighborhoods(
         data,
-        customer_ngroute_neighborhood_size(data, options),
+        get_customer_ngroute_neighborhood_size(data, options),
         options.ngroute_neighborhood_charging_size,
     )
 end
 
-function ngroute_update_fset!(
+function update_ngroute_fset!(
     l::Label,
     next_node::Int,
     neighborhoods::BitMatrix,
@@ -1599,7 +1599,7 @@ function ngroute_update_fset!(
     return
 end
 
-function ngroute_update_bset!(
+function update_ngroute_bset!(
     l::Label,
     next_node::Int,
 )
@@ -1609,7 +1609,7 @@ function ngroute_update_bset!(
     return
 end
 
-function ngroute_update_residue!(
+function update_ngroute_residue!(
     l::Label,
     next_node::Int,
     neighborhoods::BitMatrix,
@@ -1644,7 +1644,7 @@ bitwise operation applied chunk by chunk (e.g. `&`), in increasing order of
     return total
 end
 
-function SR3_update_cost!(
+function update_SR3_cost!(
     l::Label, # BPathLabel or SubpathLabel
     next_node::Int,
     λvals::Vector{Float64},
@@ -1664,7 +1664,7 @@ function SR3_update_cost!(
     return
 end
 
-function SR3_update_cut_flabels!(
+function update_SR3_cut_flabels!(
     l::Label,
     next_node::Int,
     λcust::BitMatrix,
@@ -1713,8 +1713,8 @@ struct SR3Cuts <: CutFamily
     cust::BitMatrix
 end
 
-num_cuts(::NoCuts) = 0
-num_cuts(cuts::SR3Cuts) = length(cuts.vals)
+count_cuts(::NoCuts) = 0
+count_cuts(cuts::SR3Cuts) = length(cuts.vals)
 
 function prepare_cuts(
     λ::Dict{NTuple{3, Int}, Float64},
@@ -1746,13 +1746,13 @@ function update_cut_labels!(
 )
     ## IMPORTANT: update cost before flabels
     ## since flabels affect cost
-    SR3_update_cost!(l, next_node, cuts.vals, cuts.cust)
-    SR3_update_cut_flabels!(l, next_node, cuts.cust)
+    update_SR3_cost!(l, next_node, cuts.vals, cuts.cust)
+    update_SR3_cut_flabels!(l, next_node, cuts.cust)
     return
 end
 
 """
-    concat_cut_cost(l1::Label, l2::Label, cuts)
+    compute_concat_cut_cost(l1::Label, l2::Label, cuts)
 
 Change in reduced cost from the cut duals when two partial paths with
 disjoint visits, with cut states `l1` and `l2`, are joined: each SR3 cut
@@ -1760,22 +1760,22 @@ with an odd count of visits in both halves gets one more multiple of its
 dual than the halves paid. It is added to `l1.cost + l2.cost`, and is never
 negative (SR3 duals are nonpositive).
 """
-concat_cut_cost(::Label, ::Label, ::NoCuts) = 0.0
+compute_concat_cut_cost(::Label, ::Label, ::NoCuts) = 0.0
 
-concat_cut_cost(l1::Label, l2::Label, cuts::SR3Cuts) = -sum_over_set_bits(
+compute_concat_cut_cost(l1::Label, l2::Label, cuts::SR3Cuts) = -sum_over_set_bits(
     cuts.vals, &, l1.cut_flabels, l2.cut_flabels,
 )
 
 """
-    cost_dominates(l1::Label, l2::Label, cuts)
+    check_cost_dominates(l1::Label, l2::Label, cuts)
 
 Reduced-cost part of the dominance test: whether `l1`'s reduced cost, plus the
 largest cut duals it may still have to pay that `l2` does not, is at most
 `l2`'s.
 """
-cost_dominates(l1::Label, l2::Label, ::NoCuts) = l1.cost ≤ l2.cost
+check_cost_dominates(l1::Label, l2::Label, ::NoCuts) = l1.cost ≤ l2.cost
 
-function cost_dominates(
+function check_cost_dominates(
     l1::Label,
     l2::Label,
     cuts::SR3Cuts,
@@ -1816,7 +1816,7 @@ function append_copy(v::Vector{T}, w::Vector, start::Int) where {T}
     return u
 end
 
-function bitvector_dominates(
+function check_bitvector_dominates(
     v1::BitVector,
     v2::BitVector,
 ) 
@@ -1836,12 +1836,12 @@ function bitvector_dominates(
 end
 
 """
-    bitvectors_intersect(a::BitVector, b::BitVector)
+    check_bitvectors_intersect(a::BitVector, b::BitVector)
 
 Whether `a` and `b` have a set bit in common, tested chunk by chunk without
 allocating.
 """
-@inline function bitvectors_intersect(a::BitVector, b::BitVector)
+@inline function check_bitvectors_intersect(a::BitVector, b::BitVector)
     a_chunks = a.chunks
     b_chunks = b.chunks
     @inbounds for k in eachindex(a_chunks)
@@ -1895,13 +1895,13 @@ function add_label_to_collection!(
 end
 
 """
-    new_unexplored_states(exploration_method, K, L)
+    initialize_unexplored_states(exploration_method, K, L)
 
 The queue of labels of type `L` still to be extended. `BestFirst()` pops the
 label with the smallest key `get_vkey(label)`, of type `K`; `BreadthFirst()`
 pops labels in the order they were pushed.
 """
-function new_unexplored_states(
+function initialize_unexplored_states(
     ::BestFirst,
     ::Type{K},
     ::Type{L},
@@ -1909,7 +1909,7 @@ function new_unexplored_states(
     return BinaryHeap{Tuple{K, L}}(Base.By(first))
 end
 
-function new_unexplored_states(
+function initialize_unexplored_states(
     ::BreadthFirst,
     ::Type{K},
     ::Type{L},
@@ -1934,35 +1934,35 @@ end
 """
     LabelExtension
 
-The algorithm-specific part of a labeling algorithm run by `label_setting!`.
+The algorithm-specific part of a labeling algorithm run by `run_label_setting!`.
 A concrete subtype holds what extending a label needs (data, graph, costs,
 settings, cuts) and has methods for:
 
-- `label_successors(ext, node, label)`: what `label`, at `node`, can be
+- `get_label_successors(ext, node, label)`: what `label`, at `node`, can be
   extended with;
-- `successor_node(ext, successor)`: the node an extension ends at (by default
+- `get_successor_node(ext, successor)`: the node an extension ends at (by default
   the successor itself, a node);
 - `extend_label(ext, label, node, successor)`: `(feasible, new_label)`;
-- `label_dominates(ext, l1, l2)`: whether `l1` dominates `l2`;
-- `keep_extending(ext, node, label)`: whether a new label at `node` is
+- `check_label_dominates(ext, l1, l2)`: whether `l1` dominates `l2`;
+- `check_keep_extending(ext, node, label)`: whether a new label at `node` is
   extended further;
-- `label_node(ext, label)`: the node `label` is at (by default its last
+- `get_current_node_of_label(ext, label)`: the node `label` is at (by default its last
   node, as for a forward label).
 """
 abstract type LabelExtension end
 
-successor_node(::LabelExtension, next_node::Int) = next_node
-label_node(::LabelExtension, label::Label) = label.nodes[end]
+get_successor_node(::LabelExtension, next_node::Int) = next_node
+get_current_node_of_label(::LabelExtension, label::Label) = label.nodes[end]
 
 """
-    label_setting!(labels, unexplored_states, ext; start_time, time_limit)
+    run_label_setting!(labels, unexplored_states, ext; start_time, time_limit)
 
 Extend the labels in `unexplored_states` until none are left, keeping in
 `labels[node]` the nondominated labels at each node, sorted by `get_vkey` (so
 by reduced cost first). Labels dominated after they were queued are skipped. Return `true` if the
 time limit, counted from `start_time`, was reached.
 """
-function label_setting!(
+function run_label_setting!(
     labels::Dict{Int, Vector{L}},
     unexplored_states::Union{BinaryHeap, Vector{L}},
     ext::LabelExtension,
@@ -1970,7 +1970,7 @@ function label_setting!(
     start_time::Float64 = time(),
     time_limit::Float64 = Inf,
 ) where {L <: Label}
-    dominates = (l1::L, l2::L) -> label_dominates(ext, l1, l2)
+    dominates = (l1::L, l2::L) -> check_label_dominates(ext, l1, l2)
     while !isempty(unexplored_states)
         if time() - start_time > time_limit
             return true
@@ -1982,18 +1982,18 @@ function label_setting!(
             continue
         end
 
-        current_node = label_node(ext, current_label)
-        for successor in label_successors(ext, current_node, current_label)
+        current_node = get_current_node_of_label(ext, current_label)
+        for successor in get_label_successors(ext, current_node, current_label)
             (feasible, new_label) = extend_label(ext, current_label, current_node, successor)
             if !feasible
                 continue
             end
 
-            next_node = successor_node(ext, successor)
+            next_node = get_successor_node(ext, successor)
             added = add_label_to_collection!(labels[next_node], new_label, dominates)
             if (
                 added
-                && keep_extending(ext, next_node, new_label)
+                && check_keep_extending(ext, next_node, new_label)
             )
                 push_unexplored_label!(unexplored_states, new_label)
             end

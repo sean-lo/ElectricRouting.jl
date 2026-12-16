@@ -99,7 +99,7 @@ function check_single_route_can_serve_customers(
     )
         return false
     end
-    depots = start_depots(data)
+    depots = get_start_depots(data)
 
     # earliest[S + 1, k]: the subset S (as bits) has been served, the last
     # customer being K[k]

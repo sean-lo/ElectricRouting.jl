@@ -161,13 +161,13 @@ function update_subpath_ngroute!(
     ng_neighborhoods::BitMatrix
 )
     # update forward ng-set
-    ngroute_update_fset!(new_subpath, next_node, ng_neighborhoods)
+    update_ngroute_fset!(new_subpath, next_node, ng_neighborhoods)
     ## IMPORTANT: update backward ng-set before residue, 
     ## since residue affects backward ng-set
     # update backward ng-set
-    ngroute_update_bset!(new_subpath, next_node)
+    update_ngroute_bset!(new_subpath, next_node)
     # update ng-residue
-    ngroute_update_residue!(new_subpath, next_node, ng_neighborhoods)
+    update_ngroute_residue!(new_subpath, next_node, ng_neighborhoods)
     return 
 end
 
@@ -282,7 +282,7 @@ function subpath_dominates(
     cuts::CutFamily,
 )
     # Reduced cost comparison (depends on cuts)
-    if !cost_dominates(s1, s2, cuts)
+    if !check_cost_dominates(s1, s2, cuts)
         return false
     end
     # Time resources comparison
@@ -313,9 +313,9 @@ function subpath_dominates(
     end
     # ng-route resources
     return (
-        bitvector_dominates(s1.ng_fset, s2.ng_fset) 
-        && bitvector_dominates(s1.ng_bset, s2.ng_bset) 
-        && bitvector_dominates(s1.ng_residue, s2.ng_residue)
+        check_bitvector_dominates(s1.ng_fset, s2.ng_fset) 
+        && check_bitvector_dominates(s1.ng_bset, s2.ng_bset) 
+        && check_bitvector_dominates(s1.ng_residue, s2.ng_residue)
     )
 end
 
@@ -323,7 +323,7 @@ end
 """
     SubpathExtension
 
-Extension of subpath labels along graph arcs, for `label_setting!`.
+Extension of subpath labels along graph arcs, for `run_label_setting!`.
 """
 struct SubpathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     data::EVRPData
@@ -334,16 +334,16 @@ struct SubpathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     cuts::C
 end
 
-label_successors(ext::SubpathExtension, node::Int, ::SubpathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
+get_label_successors(ext::SubpathExtension, node::Int, ::SubpathLabel) = (j for j in outneighbors(ext.graph.G, node) if j != node)
 
 extend_label(ext::SubpathExtension, s::SubpathLabel, node::Int, next_node::Int) = compute_new_subpath(
     s, ext.data, ext.graph, ext.modified_costs, node, next_node,
     ext.settings, ext.ng_neighborhoods, ext.cuts,
 )
 
-label_dominates(ext::SubpathExtension, s1::SubpathLabel, s2::SubpathLabel) = subpath_dominates(s1, s2, ext.settings, ext.cuts)
+check_label_dominates(ext::SubpathExtension, s1::SubpathLabel, s2::SubpathLabel) = subpath_dominates(s1, s2, ext.settings, ext.cuts)
 
-keep_extending(ext::SubpathExtension, node::Int, ::SubpathLabel) = node in ext.data.N_customers
+check_keep_extending(ext::SubpathExtension, node::Int, ::SubpathLabel) = node in ext.data.N_customers
 
 function generate_subpath_labels_from_node(
     data::EVRPData,
@@ -365,19 +365,19 @@ function generate_subpath_labels_from_node(
         current_node => SubpathLabel[]
         for current_node in data.N_nodes
     )
-    unexplored_states = new_unexplored_states(pricing_exploration_method, SUBPATH_VKEY_TYPE, SubpathLabel)
+    unexplored_states = initialize_unexplored_states(pricing_exploration_method, SUBPATH_VKEY_TYPE, SubpathLabel)
 
     s = create_new_subpath_label(
         starting_node,
         data,
         ;
-        n_cuts = num_cuts(cuts),
+        n_cuts = count_cuts(cuts),
         ng_neighborhoods = ng_neighborhoods,
     )
     push!(subpath_labels[starting_node], s)
     push_unexplored_label!(unexplored_states, s)
     ext = SubpathExtension(data, graph, modified_costs, settings, ng_neighborhoods, cuts)
-    timed_out = label_setting!(
+    timed_out = run_label_setting!(
         subpath_labels, unexplored_states, ext;
         start_time = start_time, time_limit = time_limit,
     )
@@ -401,7 +401,7 @@ end
 """
     generate_subpath_labels_all(data, graph, modified_costs, settings, ng_neighborhoods, cuts; ...)
 
-Subpath labeling from the start depots (`start_depots`) and from every
+Subpath labeling from the start depots (`get_start_depots`) and from every
 charging station that a subpath reaches, as `(timed_out, time taken,
 labels)` with `labels[start_node][end_node]` the nondominated subpaths. The
 start nodes are processed in a first-in-first-out queue, starting with the
@@ -431,7 +431,7 @@ function generate_subpath_labels_all(
             Vector{SubpathLabel},
         },
     }()
-    queue = start_depots(data)
+    queue = get_start_depots(data)
     queued = Set(queue)
     while !isempty(queue)
         starting_node = popfirst!(queue)
@@ -517,7 +517,7 @@ function update_cut_labels!(
     cuts::SR3Cuts,
 )
     # Update reduced cost
-    new_path.cost += concat_cut_cost(new_path, s, cuts)
+    new_path.cost += compute_concat_cut_cost(new_path, s, cuts)
     # Update cut labels
     new_path.cut_flabels .⊻= s.cut_flabels
     return
@@ -672,7 +672,7 @@ function ppath_dominates(
     cuts::CutFamily,
 )
     # Reduced cost comparison (depends on cuts)
-    if !cost_dominates(p1, p2, cuts)
+    if !check_cost_dominates(p1, p2, cuts)
         return false
     end
     
@@ -696,7 +696,7 @@ function ppath_dominates(
         end
     end
     # ng-route resources
-    return bitvector_dominates(p1.ng_fset, p2.ng_fset)
+    return check_bitvector_dominates(p1.ng_fset, p2.ng_fset)
 end
 
 
@@ -704,7 +704,7 @@ end
     PPathExtension
 
 Extension of path labels by a subpath to the next station or depot, for
-`label_setting!`. Successors are `(next_node, subpath)` pairs.
+`run_label_setting!`. Successors are `(next_node, subpath)` pairs.
 """
 struct PPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     data::EVRPData
@@ -720,21 +720,21 @@ struct PPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     cuts::C
 end
 
-label_successors(ext::PPathExtension, node::Int, ::PPathLabel) = (
+get_label_successors(ext::PPathExtension, node::Int, ::PPathLabel) = (
     (next_node, s)
     for next_node in ext.data.N_depots_charging
     for s in ext.subpath_labels[node][next_node]
 )
 
-successor_node(::PPathExtension, (next_node, _)::Tuple{Int, SubpathLabel}) = next_node
+get_successor_node(::PPathExtension, (next_node, _)::Tuple{Int, SubpathLabel}) = next_node
 
 extend_label(ext::PPathExtension, p::PPathLabel, node::Int, (next_node, s)::Tuple{Int, SubpathLabel}) = compute_new_path(
     p, ext.data, ext.graph, node, next_node, s, ext.settings, ext.cuts,
 )
 
-label_dominates(ext::PPathExtension, p1::PPathLabel, p2::PPathLabel) = ppath_dominates(p1, p2, ext.settings, ext.cuts)
+check_label_dominates(ext::PPathExtension, p1::PPathLabel, p2::PPathLabel) = ppath_dominates(p1, p2, ext.settings, ext.cuts)
 
-keep_extending(ext::PPathExtension, node::Int, ::PPathLabel) = node in ext.data.N_charging
+check_keep_extending(ext::PPathExtension, node::Int, ::PPathLabel) = node in ext.data.N_charging
 
 function generate_path_labels_from_node(
     data::EVRPData, 
@@ -761,18 +761,18 @@ function generate_path_labels_from_node(
         current_node => PPathLabel[]
         for current_node in data.N_depots_charging
     )
-    unexplored_states = new_unexplored_states(pricing_exploration_method, PPATH_VKEY_TYPE, PPathLabel)
+    unexplored_states = initialize_unexplored_states(pricing_exploration_method, PPATH_VKEY_TYPE, PPathLabel)
 
     p = create_new_path_label(
         starting_node,
         data,
         ;
-        n_cuts = num_cuts(cuts),
+        n_cuts = count_cuts(cuts),
     )
     push!(path_labels[starting_node], p)
     push_unexplored_label!(unexplored_states, p)
     ext = PPathExtension(data, graph, subpath_labels, settings, cuts)
-    timed_out = label_setting!(
+    timed_out = run_label_setting!(
         path_labels, unexplored_states, ext;
         start_time = start_time, time_limit = time_limit,
     )
@@ -806,8 +806,8 @@ function generate_path_labels_all(
             Vector{PPathLabel},
         },
     }()
-    # Threads.@threads for starting_node in start_depots(data)
-    for starting_node in start_depots(data)
+    # Threads.@threads for starting_node in get_start_depots(data)
+    for starting_node in get_start_depots(data)
         (timed_out, all_path_labels[starting_node]) = generate_path_labels_from_node(
             data,
             graph,
@@ -1038,6 +1038,6 @@ function solve_pricing_problem(
         negative_path_labels_count,
         subpath_labels_time,
         path_labels_time,
-        min_reduced_costs(path_labels),
+        compute_min_reduced_costs(path_labels),
     )
 end

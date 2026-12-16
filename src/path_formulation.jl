@@ -1530,7 +1530,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
                 depots                      %3d
                 charging                    %3d
             """,
-            customer_ngroute_neighborhood_size(data, options),
+            get_customer_ngroute_neighborhood_size(data, options),
             1,
             options.ngroute_neighborhood_charging_size,
         )
