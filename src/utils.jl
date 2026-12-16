@@ -725,7 +725,7 @@ function compute_path_modified_cost(
         reduced_cost += compute_subpath_modified_cost(data, s, κ, μ, ν, verbose = verbose)
     end
     SR3_costs = sum(
-        [val * check_path_in_SR3_constraint(p, S)
+        [val * compute_SR3_coefficient(p, S)
         for (S, val) in pairs(λ)],
         init=0.0,
     )

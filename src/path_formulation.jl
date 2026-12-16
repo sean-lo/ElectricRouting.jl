@@ -35,12 +35,12 @@ end
 
 ColumnPool() = ColumnPool(Column[], BitVector(), Dict{UInt64, Vector{Int}}())
 
-active_column_ids(pool::ColumnPool) = findall(!, pool.removed)
+get_active_column_ids(pool::ColumnPool) = findall(!, pool.removed)
 
-n_active_columns(pool::ColumnPool) = count(!, pool.removed)
+count_active_columns(pool::ColumnPool) = count(!, pool.removed)
 
 "Id of the active column whose path equals `p`, or `nothing`."
-function find_column(pool::ColumnPool, p::Path)
+function find_active_column_id(pool::ColumnPool, p::Path)
     for id in get(pool.lookup, hash(p.arcs), Int[])
         if (
             !pool.removed[id]
@@ -67,16 +67,16 @@ function add_column!(
 end
 
 """
-    state_pair_dicts(pool, z)
+    build_state_pair_dicts(pool, z)
 
 The active columns keyed by state pair, in id order: the dicts `some_paths`
 (paths) and `z` (variables, keyed by state pair and position) that the
 column generation driver returns.
 """
-function state_pair_dicts(pool::ColumnPool, z::Vector{VariableRef})
+function build_state_pair_dicts(pool::ColumnPool, z::Vector{VariableRef})
     some_paths = Dict{StatePair, Vector{Path}}()
     z_dict = Dict{Tuple{StatePair, Int}, VariableRef}()
-    for id in active_column_ids(pool)
+    for id in get_active_column_ids(pool)
         c = pool.columns[id]
         paths = get!(some_paths, c.state_pair, Path[])
         push!(paths, c.path)
@@ -86,7 +86,7 @@ function state_pair_dicts(pool::ColumnPool, z::Vector{VariableRef})
 end
 
 "Values of the master's variables by column id (0 for removed columns)."
-column_values(z::Vector{VariableRef}, pool::ColumnPool) = [
+get_column_values(z::Vector{VariableRef}, pool::ColumnPool) = [
     pool.removed[id] ? 0.0 : value(z[id])
     for id in eachindex(pool.columns)
 ]
@@ -99,7 +99,7 @@ uses_artificial_columns(z_values::Vector{Float64}, pool::ColumnPool) = any(
 )
 
 "Start and end states of the path `p`."
-path_state_pair(p::Path) = (
+get_path_state_pair(p::Path) = (
     (
         p.subpaths[1].starting_node,
         p.subpaths[1].starting_time,
@@ -147,7 +147,7 @@ Base.hash(r::ArcSetRow, h::UInt) = hash((r.arcs, r.sense, r.rhs), h)
 Coefficient of the path `p` in the row `row`: the number of its arcs in
 `row.arcs` (0 for artificial paths).
 """
-arc_set_coefficient(row::ArcSetRow, p::Path) = (
+compute_arc_set_coefficient(row::ArcSetRow, p::Path) = (
     p.artificial
     ? 0
     : count(in(row.arcs), p.arcs)
@@ -360,7 +360,7 @@ function add_path_to_generated_paths!(
     c::Float64,
     p::Path,
 )
-    state_pair = path_state_pair(p)
+    state_pair = get_path_state_pair(p)
     if state_pair in keys(generated_paths)
         if !any(isequal(p, p2) for p2 in generated_paths[state_pair])
             push!(generated_paths[state_pair], (c, p))
@@ -372,7 +372,7 @@ function add_path_to_generated_paths!(
 end
 
 
-function path_formulation_build_model(
+function build_restricted_master(
     data::EVRPData,
     pool::ColumnPool,
     ;
@@ -387,7 +387,7 @@ function path_formulation_build_model(
     JuMP.set_string_names_on_creation(model, false)
 
     z = VariableRef[@variable(model, lower_bound = 0) for _ in pool.columns]
-    ids = active_column_ids(pool)
+    ids = get_active_column_ids(pool)
     @constraint(
         model, 
         κ[n1 in data.N_depots],
@@ -456,7 +456,7 @@ function add_row_with_slack!(
     slack = @variable(model, lower_bound = 0)
     set_objective_coefficient(model, slack, ARC_SET_SLACK_COST)
     lhs = AffExpr(0.0)
-    for id in active_column_ids(pool)
+    for id in get_active_column_ids(pool)
         val = coefficient(pool.columns[id].path)
         if val > 0
             add_to_expression!(lhs, val, z[id])
@@ -482,19 +482,19 @@ function add_arc_set_row!(rmp::RestrictedMaster, row::ArcSetRow)
     end
     rmp.arc_set_rows[row] = add_row_with_slack!(
         rmp,
-        (p::Path) -> arc_set_coefficient(row, p),
+        (p::Path) -> compute_arc_set_coefficient(row, p),
         row.sense, row.rhs,
     )
     return
 end
 
 """
-    two_path_coefficient(W, p)
+    compute_two_path_coefficient(W, p)
 
 Coefficient of the path `p` in the 2-path cut on the vertex set `W`: the
 number of its arcs that enter `W` (0 for artificial paths).
 """
-two_path_coefficient(W::Vector{Int}, p::Path) = (
+compute_two_path_coefficient(W::Vector{Int}, p::Path) = (
     p.artificial
     ? 0
     : count(
@@ -524,7 +524,7 @@ function add_two_path_cuts!(
         end
         rmp.two_path_cuts[W] = add_row_with_slack!(
             rmp,
-            (p::Path) -> two_path_coefficient(W, p),
+            (p::Path) -> compute_two_path_coefficient(W, p),
             :ge, 2,
         )
     end
@@ -545,14 +545,14 @@ function remove_SR3_constraint!(rmp::RestrictedMaster, S::NTuple{3, Int})
     return
 end
 
-function check_path_in_SR3_constraint(
+function compute_SR3_coefficient(
     path::Path,
     S::NTuple{3, Int},
 )
     return Int(floor(sum(path.served[collect(S)]) / 2))
 end
 
-function add_paths_to_path_model!(
+function add_paths_to_master!(
     rmp::RestrictedMaster,
     generated_paths::Dict{
         StatePair,
@@ -564,7 +564,7 @@ function add_paths_to_path_model!(
     mp_constraint_start_time = time()
     for state_pair in keys(generated_paths)
         for (c, p_new) in generated_paths[state_pair]
-            if !isnothing(find_column(pool, p_new))
+            if !isnothing(find_active_column_id(pool, p_new))
                 throw(ErrorException("""
                 Generated path already in the column pool!
                 Reduced cost: $c
@@ -588,21 +588,21 @@ function add_paths_to_path_model!(
             set_objective_coefficient(model, z[id], pool.columns[id].cost)
             # 6: add variable to violated SR3 constraints (if applicable)
             for (SR3_key, SR3_con) in pairs(rmp.SR3_constraints)
-                val = check_path_in_SR3_constraint(p_new, SR3_key)
+                val = compute_SR3_coefficient(p_new, SR3_key)
                 if val > 0
                     set_normalized_coefficient(SR3_con, z[id], val)
                 end
             end
             # 7: add variable to arc-set rows (if applicable)
             for (row, (con, _)) in pairs(rmp.arc_set_rows)
-                val = arc_set_coefficient(row, p_new)
+                val = compute_arc_set_coefficient(row, p_new)
                 if val > 0
                     set_normalized_coefficient(con, z[id], val)
                 end
             end
             # 8: add variable to 2-path cuts (if applicable)
             for (W, (con, _)) in pairs(rmp.two_path_cuts)
-                val = two_path_coefficient(W, p_new)
+                val = compute_two_path_coefficient(W, p_new)
                 if val > 0
                     set_normalized_coefficient(con, z[id], val)
                 end
@@ -617,7 +617,7 @@ function add_paths_to_path_model!(
     return mp_constraint_time
 end
 
-function path_formulation_column_generation_solve_linear_relaxation!(
+function solve_master_linear_relaxation!(
     rmp::RestrictedMaster,
     CG_params::Dict{String, Any},
     printlist::Vector{String},
@@ -645,7 +645,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     CGLP_results = Dict(
         "errored" => false,
         "objective" => objective_value(model),
-        "z" => column_values(z, pool),
+        "z" => get_column_values(z, pool),
         "duals" => Duals(rmp, data),
     )
     duals = CGLP_results["duals"]
@@ -667,7 +667,7 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     return CGLP_results
 end
 
-function path_formulation_column_generation_find_nondominated_paths(
+function find_negative_reduced_cost_paths(
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings,
@@ -804,7 +804,7 @@ end
 # `on_iteration`, if a function, is called after each iteration with
 # `(iteration, objective, n_columns, n_new_columns)`: the LP value of the
 # iteration, and the columns in the master after adding the new ones.
-function path_formulation_column_generation!(
+function run_column_generation!(
     rmp::RestrictedMaster,
     data::EVRPData,
     graph::EVRPGraph,
@@ -824,7 +824,7 @@ function path_formulation_column_generation!(
     timed_out = false
 
     CG_params = Dict{String, Any}()
-    CG_params["number_of_paths"] = [n_active_columns(rmp.pool)]
+    CG_params["number_of_paths"] = [count_active_columns(rmp.pool)]
     CG_params["objective"] = Float64[]
     CG_params["κ"] = Dict{Int, Float64}[]
     CG_params["μ"] = Dict{Int, Float64}[]
@@ -845,7 +845,7 @@ function path_formulation_column_generation!(
     )
         counter += 1
 
-        CGLP_results = path_formulation_column_generation_solve_linear_relaxation!(
+        CGLP_results = solve_master_linear_relaxation!(
             rmp,
             CG_params,
             printlist,
@@ -861,7 +861,7 @@ function path_formulation_column_generation!(
             timed_out,
             generated_paths,
             generated_paths_count,
-        ) = path_formulation_column_generation_find_nondominated_paths(
+        ) = find_negative_reduced_cost_paths(
             data,
             graph,
             settings,
@@ -880,9 +880,9 @@ function path_formulation_column_generation!(
             converged = true
         end
 
-        mp_constraint_time = add_paths_to_path_model!(rmp, generated_paths, data)
+        mp_constraint_time = add_paths_to_master!(rmp, generated_paths, data)
 
-        push!(CG_params["number_of_paths"], n_active_columns(rmp.pool))
+        push!(CG_params["number_of_paths"], count_active_columns(rmp.pool))
         push!(
             CG_params["lp_relaxation_constraint_time_taken"],
             mp_constraint_time,
@@ -891,7 +891,7 @@ function path_formulation_column_generation!(
             on_iteration((
                 iteration = counter,
                 objective = CG_params["objective"][counter],
-                n_columns = n_active_columns(rmp.pool),
+                n_columns = count_active_columns(rmp.pool),
                 n_new_columns = generated_paths_count,
             ))
         end
@@ -976,14 +976,14 @@ function path_formulation_column_generation!(
     return (timed_out, CGLP_results, CG_params)
 end
 
-function path_formulation_solve_integer_model!(
+function solve_master_integer_program!(
     rmp::RestrictedMaster,
     printlist::Vector{String},
     ;
     verbose::Bool = true,
 )
     (; model, z, pool) = rmp
-    for id in active_column_ids(pool)
+    for id in get_active_column_ids(pool)
         JuMP.set_integer(z[id])
     end
 
@@ -1002,7 +1002,7 @@ function path_formulation_solve_integer_model!(
         CGIP_results = Dict(
             "errored" => false,
             "objective" => objective_value(model),
-            "z" => column_values(z, pool),
+            "z" => get_column_values(z, pool),
             "time_taken" => round(
                 CGIP_solution_end_time - CGIP_solution_start_time,
                 digits = 3,
@@ -1011,7 +1011,7 @@ function path_formulation_solve_integer_model!(
         CGIP_results["artificial"] = uses_artificial_columns(CGIP_results["z"], pool)
     end
 
-    for id in active_column_ids(pool)
+    for id in get_active_column_ids(pool)
         JuMP.unset_integer(z[id])
     end
 
@@ -1071,7 +1071,7 @@ function delete_paths_with_found_cycles_from_model!(
     data::EVRPData,
 )
     (; model, z, pool) = rmp
-    for id in active_column_ids(pool)
+    for id in get_active_column_ids(pool)
         path = pool.columns[id].path
         # check if path needs to be removed
         for (node, changed_nodes) in pairs(cycles_lookup)
@@ -1259,7 +1259,7 @@ function enumerate_violated_path_SRnk_inequalities(
     return S_list
 end
 
-function add_SR3_constraints_to_path_model!(
+function add_SR3_constraints_to_master!(
     rmp::RestrictedMaster,
     generated_SR3_list::Vector{Tuple{Float64, NTuple{3, Int}}}, 
 )
@@ -1270,7 +1270,7 @@ function add_SR3_constraints_to_path_model!(
             model,
             sum(
                 floor(sum(pool.columns[id].path.served[collect(S)]) / 2) * z[id]
-                for id in active_column_ids(pool)
+                for id in get_active_column_ids(pool)
             ) ≤ 1
         )
     end
@@ -1466,7 +1466,7 @@ that converges, with a NamedTuple:
 If `on_iteration` is a function, it is called after each column generation
 iteration with the same fields, `objective` and `n_CG_iterations` being those
 of the iteration, and `n_columns` and `n_new_columns` (see
-`path_formulation_column_generation!`).
+`run_column_generation!`).
 """
 function solve_node!(
     rmp::RestrictedMaster,
@@ -1484,7 +1484,7 @@ function solve_node!(
     on_phase::Union{Nothing, Function} = nothing,
     on_iteration::Union{Nothing, Function} = nothing,
 )
-    function result(
+    function build_node_result(
         status::Symbol,
         objective::Float64,
         z::Vector{Float64},
@@ -1528,7 +1528,7 @@ function solve_node!(
             n_SR3_rounds = n_SR3_rounds,
         )
         n_CG_iterations_before = n_CG_iterations
-        (timed_out, lp, CG_params) = path_formulation_column_generation!(
+        (timed_out, lp, CG_params) = run_column_generation!(
             rmp,
             data, graph, settings, options,
             printlist,
@@ -1549,11 +1549,11 @@ function solve_node!(
             lp["errored"]
             || CG_params["cycled"]
         )
-            return result(:errored, NaN, Float64[], Tuple{Float64, Path}[])
+            return build_node_result(:errored, NaN, Float64[], Tuple{Float64, Path}[])
         end
         lp_paths = collect_path_solution_support(lp, rmp.pool, data)
         if timed_out
-            return result(:timed_out, lp["objective"], lp["z"], lp_paths)
+            return build_node_result(:timed_out, lp["objective"], lp["z"], lp_paths)
         end
         if !isnothing(on_phase)
             on_phase((;
@@ -1567,7 +1567,7 @@ function solve_node!(
             lp["artificial"]
             || uses_slacks(rmp)
         )
-            return result(:infeasible, lp["objective"], lp["z"], lp_paths)
+            return build_node_result(:infeasible, lp["objective"], lp["z"], lp_paths)
         end
 
         if options.use_adaptive_ngroute
@@ -1591,7 +1591,7 @@ function solve_node!(
 
         objective = lp["objective"]
         if objective ≥ cutoff
-            return result(:optimal, objective, lp["z"], lp_paths)
+            return build_node_result(:optimal, objective, lp["z"], lp_paths)
         end
 
         if options.use_two_path_cuts
@@ -1616,13 +1616,13 @@ function solve_node!(
                 && objective - objective_before_cuts < SR3_tailing_off_tol * abs(objective)
             )
         )
-            return result(:optimal, objective, lp["z"], lp_paths)
+            return build_node_result(:optimal, objective, lp["z"], lp_paths)
         end
         cuts = separate_SR3_cuts(lp_paths, data, options, printlist)
         if isempty(cuts)
-            return result(:optimal, objective, lp["z"], lp_paths)
+            return build_node_result(:optimal, objective, lp["z"], lp_paths)
         end
-        add_SR3_constraints_to_path_model!(rmp, cuts)
+        add_SR3_constraints_to_master!(rmp, cuts)
         n_SR3_rounds += 1
         (phase, change) = (:SR3, length(cuts))
         objective_before_cuts = objective
@@ -1658,7 +1658,7 @@ function parse_exploration_method(method::String)
     ))
 end
 
-function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
+function solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts(
     data::EVRPData,
     graph::EVRPGraph,
     ;
@@ -1829,7 +1829,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         verbose,
     )
 
-    rmp = path_formulation_build_model(
+    rmp = build_restricted_master(
         data, pool,
         ;
         Env = Env,
@@ -1869,7 +1869,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         iteration_params["time_limit_reached"] = false
 
         # Run column generation
-        (timed_out, CGLP_results, CG_params) = path_formulation_column_generation!(
+        (timed_out, CGLP_results, CG_params) = run_column_generation!(
             rmp,
             data, graph, settings, options,
             printlist,
@@ -1901,7 +1901,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             CGLP_results, pool, data,
         )
 
-        CGIP_results = path_formulation_solve_integer_model!(
+        CGIP_results = solve_master_integer_program!(
             rmp,
             printlist,
             ;
@@ -2037,7 +2037,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             if length(implemented_SR3_list) != 0
                 append!(SR3_list, implemented_SR3_list)
                 # Add violated inequalities to master problem
-                add_SR3_constraints_to_path_model!(rmp, implemented_SR3_list)
+                add_SR3_constraints_to_master!(rmp, implemented_SR3_list)
                 iteration_params["method"] = "use_SR3_cuts"
                 iteration_params["implemented_SR3_cuts_count"] = (
                     length(implemented_SR3_list)
@@ -2075,7 +2075,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         end
     end
 
-    (some_paths, z_dict) = state_pair_dicts(pool, rmp.z)
+    (some_paths, z_dict) = build_state_pair_dicts(pool, rmp.z)
     return (
         CGLP_all_results,
         CGIP_all_results,
@@ -2172,7 +2172,7 @@ function get_path_solution_metrics(
     return metrics
 end
 
-function write_path_solution_metrics!(
+function write_path_solution_metrics(
     metrics::Dict{String, Any},
     fp::String,
 )

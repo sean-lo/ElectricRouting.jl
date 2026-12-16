@@ -47,8 +47,8 @@ export read_evrptw_instance, stretch_time_windows!, remove_time_windows!,
     duplicate_time_horizon!, scale_and_round_to_int
 
 # Column generation (path formulation)
-export path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts,
-    get_path_solution_metrics, write_path_solution_metrics!
+export solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts,
+    get_path_solution_metrics, write_path_solution_metrics
 
 # Branch-and-price
 export branch_and_price, BPResult

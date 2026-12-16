@@ -10,13 +10,13 @@ using Test
 using Gurobi
 using ElectricRouting
 using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_empty_paths!,
-    path_formulation_build_model, path_formulation_column_generation!,
-    path_formulation_column_generation_solve_linear_relaxation!, compute_arc_modified_costs,
+    build_restricted_master, run_column_generation!,
+    solve_master_linear_relaxation!, compute_arc_modified_costs,
     ArcSetRow, BranchingDecision, branching_constraints, select_branching_decisions,
     build_node_graph, DESAULNIERS_BRANCHING_LEVELS,
     arcs_out_of_depots, arcs_out_of_depot, arcs_into_depot, arcs_into_charging_station,
     compute_arc_flows, path_uses_any_arc_from,
-    BPNode, activate_node_in_master!, check_master_matches_node, solve_node!, active_column_ids,
+    BPNode, activate_node_in_master!, check_master_matches_node, solve_node!, get_active_column_ids,
     max_feasible_route_load, min_routes_by_load
 using JuMP: has_upper_bound
 
@@ -239,9 +239,9 @@ end
     for (state_pair, paths) in pairs(initial_paths), p in paths
         add_column!(pool, data, p, state_pair)
     end
-    rmp = path_formulation_build_model(data, pool; Env = GRB_ENV)
-    path_formulation_column_generation!(rmp, data, graph, settings, options, String[]; ng_neighborhoods)
-    lp = path_formulation_column_generation_solve_linear_relaxation!(
+    rmp = build_restricted_master(data, pool; Env = GRB_ENV)
+    run_column_generation!(rmp, data, graph, settings, options, String[]; ng_neighborhoods)
+    lp = solve_master_linear_relaxation!(
         rmp, Dict{String, Any}(k => [] for k in ["objective", "κ", "μ", "ν", "λ", "lp_relaxation_solution_time_taken"]),
         String[], data; verbose = false,
     )
@@ -269,8 +269,8 @@ end
     for (state_pair, paths) in pairs(initial_paths), p in paths
         add_column!(pool, data, p, state_pair)
     end
-    rmp = path_formulation_build_model(data, pool; Env = GRB_ENV)
-    n_fixed() = count(has_upper_bound(rmp.z[id]) for id in active_column_ids(pool))
+    rmp = build_restricted_master(data, pool; Env = GRB_ENV)
+    n_fixed() = count(has_upper_bound(rmp.z[id]) for id in get_active_column_ids(pool))
 
     # Root, then its children, solved with at most 2 rounds of cuts each
     root = BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), -Inf)

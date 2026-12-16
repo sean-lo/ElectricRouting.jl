@@ -85,7 +85,7 @@ run_key(instance, method, nonlinear) = nonlinear ? "$(instance)/$(method)/nonlin
 function run_one(instance::String, method::String, nonlinear::Bool, env)
     data = read_evrptw_instance(instance, 1; multidepot = true, data_dir = DATA_DIR)
     graph = generate_graph_from_data(data)
-    runtime = @elapsed res = path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
+    runtime = @elapsed res = solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts(
         data, graph; Env = env, method = method, use_nonlinear_charging = nonlinear, CG_KWARGS...,
     )
     (CGLP_all_results, CGIP_all_results, CG_all_params, _, _, _, some_paths, _, _, _) = res

@@ -380,9 +380,9 @@ function activate_node_in_master!(
         remove_SR3_constraint!(rmp, S)
     end
     new_cuts = setdiff(node.SR3_cuts, keys(rmp.SR3_constraints))
-    add_SR3_constraints_to_path_model!(rmp, [(0.0, S) for S in sort(collect(new_cuts))])
+    add_SR3_constraints_to_master!(rmp, [(0.0, S) for S in sort(collect(new_cuts))])
 
-    for id in active_column_ids(rmp.pool)
+    for id in get_active_column_ids(rmp.pool)
         p = rmp.pool.columns[id].path
         z = rmp.z[id]
         if (
@@ -414,7 +414,7 @@ function check_master_matches_node(rmp::RestrictedMaster, node::BPNode, data::EV
     if Set(keys(rmp.SR3_constraints)) != node.SR3_cuts
         return false
     end
-    for id in active_column_ids(rmp.pool)
+    for id in get_active_column_ids(rmp.pool)
         p = rmp.pool.columns[id].path
         z = rmp.z[id]
         fixed = (
@@ -742,7 +742,7 @@ function solve_integer_master_excluding_columns!(
     if isfinite(cutoff)
         @suppress set_attribute(rmp.model, "Cutoff", cutoff)
     end
-    ip = path_formulation_solve_integer_model!(rmp, String[]; verbose = false)
+    ip = solve_master_integer_program!(rmp, String[]; verbose = false)
     @suppress set_time_limit_sec(rmp.model, nothing)
     @suppress set_attribute(rmp.model, "Cutoff", default_cutoff)
     for id in changed
@@ -770,7 +770,7 @@ deepest). A fractional node is branched on with
 visits, then arc flows, by default).
 
 Keyword arguments: those of
-`path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts` for
+`solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts` for
 the problem and the pricing (adaptive ng-routes are always used), and the
 fields of `BPOptions`. `instance_name`, if given, is printed with the run
 details at the start of the log. Returns a `BPResult`.
@@ -919,7 +919,7 @@ function branch_and_price(
     for (state_pair, paths) in pairs(initial_paths), p in paths
         add_column!(pool, data, p, state_pair)
     end
-    rmp = path_formulation_build_model(data, pool; Env = Env)
+    rmp = build_restricted_master(data, pool; Env = Env)
 
     upper_bound = Inf
     incumbent = Tuple{Float64, Path}[]
@@ -1022,7 +1022,11 @@ function branch_and_price(
                 # an IP over these routes has the same value.
                 z_values = result.z
                 if !all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
-                    unused = [id for id in active_column_ids(pool) if result.z[id] ≤ 1e-6]
+                    unused = [
+                        id
+                        for id in get_active_column_ids(pool)
+                            if result.z[id] ≤ 1e-6
+                    ]
                     z_values = solve_integer_master_excluding_columns!(rmp, unused; time_limit = remaining_time())
                 end
                 if (
@@ -1046,7 +1050,7 @@ function branch_and_price(
                     heuristic_start = time()
                     cyclic = [
                         id
-                        for id in active_column_ids(pool)
+                        for id in get_active_column_ids(pool)
                             if any(>(1), pool.columns[id].path.served)
                     ]
                     z_values = solve_integer_master_excluding_columns!(

@@ -12,13 +12,13 @@ using Test
 using JuMP
 using Gurobi
 using ElectricRouting
-using ElectricRouting: ColumnPool, add_column!, active_column_ids,
-    generate_artificial_paths, add_empty_paths!, path_formulation_build_model,
-    path_formulation_column_generation!, path_formulation_column_generation_solve_linear_relaxation!,
-    collect_path_solution_support, separate_SR3_cuts, add_SR3_constraints_to_path_model!,
-    ArcSetRow, arc_set_coefficient, add_arc_set_row!, remove_arc_set_row!, remove_SR3_constraint!,
-    two_path_coefficient, add_two_path_cuts!,
-    Duals, compute_arc_modified_costs, check_path_in_SR3_constraint
+using ElectricRouting: ColumnPool, add_column!, get_active_column_ids,
+    generate_artificial_paths, add_empty_paths!, build_restricted_master,
+    run_column_generation!, solve_master_linear_relaxation!,
+    collect_path_solution_support, separate_SR3_cuts, add_SR3_constraints_to_master!,
+    ArcSetRow, compute_arc_set_coefficient, add_arc_set_row!, remove_arc_set_row!, remove_SR3_constraint!,
+    compute_two_path_coefficient, add_two_path_cuts!,
+    Duals, compute_arc_modified_costs, compute_SR3_coefficient
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
@@ -45,13 +45,13 @@ ng_neighborhoods = compute_ngroute_neighborhoods(data, options)
 function rebuilt_reduced_cost(p, modified_costs, duals)
     return (
         sum(modified_costs[i, j] for (i, j) in p.arcs)
-        - sum((λ * check_path_in_SR3_constraint(p, S) for (S, λ) in pairs(duals.λ)); init = 0.0)
+        - sum((λ * compute_SR3_coefficient(p, S) for (S, λ) in pairs(duals.λ)); init = 0.0)
     )
 end
 
 "Solve the master's LP and return its duals."
 function solve_lp!(rmp)
-    results = path_formulation_column_generation_solve_linear_relaxation!(
+    results = solve_master_linear_relaxation!(
         rmp, Dict{String, Any}(k => [] for k in ["objective", "κ", "μ", "ν", "λ", "lp_relaxation_solution_time_taken"]),
         String[], data; verbose = false,
     )
@@ -60,7 +60,7 @@ function solve_lp!(rmp)
 end
 
 function run_cg!(rmp)
-    (timed_out, results, params) = path_formulation_column_generation!(
+    (timed_out, results, params) = run_column_generation!(
         rmp, data, graph, linear_settings, options, String[];
         ng_neighborhoods = ng_neighborhoods,
     )
@@ -75,7 +75,7 @@ pool = ColumnPool()
 for (state_pair, paths) in pairs(initial_paths), p in paths
     add_column!(pool, data, p, state_pair)
 end
-rmp = path_formulation_build_model(data, pool; Env = GRB_ENV)
+rmp = build_restricted_master(data, pool; Env = GRB_ENV)
 lp = run_cg!(rmp)
 lp_paths = collect_path_solution_support(lp, pool, data)
 
@@ -97,7 +97,7 @@ end
 # visited one after the other by a route of the LP solution, if fewer than
 # two units of flow enter it. They need not be valid inequalities: only
 # their duals are checked.
-two_path_inflow(W) = sum(val * two_path_coefficient(W, p) for (val, p) in lp_paths)
+two_path_inflow(W) = sum(val * compute_two_path_coefficient(W, p) for (val, p) in lp_paths)
 two_path_Ws = unique([
     sort([i, j])
     for (_, p) in lp_paths if !p.artificial
@@ -107,7 +107,7 @@ filter!(W -> two_path_inflow(W) < 2 - 1e-6, two_path_Ws)
 @assert !isempty(two_path_Ws)
 add_two_path_cuts!(rmp, [(2 - two_path_inflow(W), W) for W in two_path_Ws])
 SR3_cuts = separate_SR3_cuts(lp_paths, data, options, String[])
-add_SR3_constraints_to_path_model!(rmp, SR3_cuts)
+add_SR3_constraints_to_master!(rmp, SR3_cuts)
 
 @testset "ArcSetRow" begin
     @test ArcSetRow([(1, 2), (3, 4)], :ge, 1) == ArcSetRow([(3, 4), (1, 2), (1, 2)], :ge, 1)
@@ -125,10 +125,10 @@ end
         load = 0, arcs = [(nodes[k], nodes[k+1]) for k in 1:length(nodes)-1],
     )
     W = sort([c1, c2, s])
-    @test two_path_coefficient(W, path(d, c1, c2, d)) == 1
-    @test two_path_coefficient(W, path(d, c1, s, c2, d)) == 1
-    @test two_path_coefficient(W, path(d, c1, c3, c2, d)) == 2
-    @test two_path_coefficient(W, path(d, c3, d)) == 0
+    @test compute_two_path_coefficient(W, path(d, c1, c2, d)) == 1
+    @test compute_two_path_coefficient(W, path(d, c1, s, c2, d)) == 1
+    @test compute_two_path_coefficient(W, path(d, c1, c3, c2, d)) == 2
+    @test compute_two_path_coefficient(W, path(d, c3, d)) == 0
     @test_throws ArgumentError add_two_path_cuts!(rmp, [(0.0, two_path_Ws[1])])
 end
 
@@ -151,7 +151,7 @@ end
 end
 
 @testset "Master reduced costs and coefficients" begin
-    # Columns added after the rows get their coefficients in add_paths_to_path_model!
+    # Columns added after the rows get their coefficients in add_paths_to_master!
     n_before = length(pool.columns)
     run_cg!(rmp)
     @test length(pool.columns) > n_before
@@ -162,15 +162,15 @@ end
     @test all(duals.two_path[W] ≥ -1e-6 for W in two_path_Ws)
     @test any(duals.two_path[W] > 1e-6 for W in two_path_Ws)
     modified_costs = compute_arc_modified_costs(data, duals)
-    for id in active_column_ids(pool)
+    for id in get_active_column_ids(pool)
         p = pool.columns[id].path
         for row in rows
             (con, _) = rmp.arc_set_rows[row]
-            @test normalized_coefficient(con, rmp.z[id]) == arc_set_coefficient(row, p)
+            @test normalized_coefficient(con, rmp.z[id]) == compute_arc_set_coefficient(row, p)
         end
         for W in two_path_Ws
             (con, _) = rmp.two_path_cuts[W]
-            @test normalized_coefficient(con, rmp.z[id]) == two_path_coefficient(W, p)
+            @test normalized_coefficient(con, rmp.z[id]) == compute_two_path_coefficient(W, p)
         end
         p.artificial && continue
         @test reduced_cost(rmp.z[id]) ≈ rebuilt_reduced_cost(p, modified_costs, duals) atol = 1e-4 rtol = 1e-9

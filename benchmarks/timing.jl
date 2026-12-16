@@ -44,7 +44,7 @@ end
 function run_instance(env, inst, method, time_limit, nonlinear)
     data = read_evrptw_instance(inst, 1; multidepot = true, data_dir = DATA_DIR)
     graph = generate_graph_from_data(data)
-    t = @elapsed res = path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
+    t = @elapsed res = solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts(
         data, graph;
         Env = env, method = method,
         use_time_windows = true, use_load = true, use_nonlinear_charging = nonlinear,

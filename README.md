@@ -22,7 +22,7 @@ Please cite this paper as:
 - by reading an instance from [Desaulniers et al (2016)](https://pubsonline.informs.org/doi/10.1287/opre.2016.1535) via `read_evrptw_instance()` in `src/read_evrptw_data.jl`,
 - or via `generate_instance()` in `src/utils.jl`.
 2) Create a graph `graph::EVRPGraph` from the problem instance using `generate_graph_from_data()`.
-3) Implement column generation on the set-partitioning formulation, augmented with *ng*-routes and subset-row cuts, via the function `path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts()` (found in `src/path_formulation.jl`)
+3) Implement column generation on the set-partitioning formulation, augmented with *ng*-routes and subset-row cuts, via the function `solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts()` (found in `src/path_formulation.jl`)
 
 Important arguments:
 - `method::String = "subpath"`: `"subpath"` (our subpath-based labeling), `"monodirectional"` or `"bidirectional"`, where the last two implement the path-based labeling methods of [Desaulniers et al (2016)](https://pubsonline.informs.org/doi/10.1287/opre.2016.1535) for linear charging and of Nafstad, Desaulniers & Stålhane (2025) for nonlinear charging

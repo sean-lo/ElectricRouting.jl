@@ -14,7 +14,7 @@ using ElectricRouting
 using ElectricRouting: compute_shortest_travel_times, check_single_route_can_serve_customers,
     enumerate_connected_vertex_sets, separate_two_path_cuts,
     ColumnPool, add_column!, generate_artificial_paths, add_empty_paths!,
-    path_formulation_build_model, solve_node!
+    build_restricted_master, solve_node!
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
@@ -192,7 +192,7 @@ function solve_root(method, node_settings; kwargs...)
     for (state_pair, paths) in pairs(initial_paths), p in paths
         add_column!(pool, node_data, p, state_pair)
     end
-    rmp = path_formulation_build_model(node_data, pool; Env = GRB_ENV)
+    rmp = build_restricted_master(node_data, pool; Env = GRB_ENV)
     phases = Symbol[]
     result = solve_node!(
         rmp, node_data, node_graph, node_settings, options,
@@ -232,7 +232,7 @@ end
 @testset "2-path cuts in the column generation driver, $method" for
     method in ["subpath", "monodirectional", "bidirectional"]
 
-    run(; kwargs...) = path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
+    run(; kwargs...) = solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts(
         node_data, node_graph;
         Env = GRB_ENV, method = method,
         use_time_windows = true, use_load = true,
