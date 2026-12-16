@@ -42,7 +42,10 @@ n_active_columns(pool::ColumnPool) = count(!, pool.removed)
 "Id of the active column whose path equals `p`, or `nothing`."
 function find_column(pool::ColumnPool, p::Path)
     for id in get(pool.lookup, hash(p.arcs), Int[])
-        if !pool.removed[id] && isequal(pool.columns[id].path, p)
+        if (
+            !pool.removed[id]
+            && isequal(pool.columns[id].path, p)
+        )
             return id
         end
     end
@@ -97,8 +100,16 @@ uses_artificial_columns(z_values::Vector{Float64}, pool::ColumnPool) = any(
 
 "Start and end states of the path `p`."
 path_state_pair(p::Path) = (
-    (p.subpaths[1].starting_node, p.subpaths[1].starting_time, p.subpaths[1].starting_charge),
-    (p.subpaths[end].current_node, p.subpaths[end].current_time, p.subpaths[end].current_charge)
+    (
+        p.subpaths[1].starting_node,
+        p.subpaths[1].starting_time,
+        p.subpaths[1].starting_charge,
+    ),
+    (
+        p.subpaths[end].current_node,
+        p.subpaths[end].current_time,
+        p.subpaths[end].current_charge,
+    ),
 )
 
 """
@@ -113,8 +124,14 @@ struct ArcSetRow
     arcs::Set{Tuple{Int, Int}}
     sense::Symbol
     rhs::Int
-    function ArcSetRow(arcs, sense::Symbol, rhs::Int)
-        sense in (:ge, :le) || throw(ArgumentError("sense must be :ge or :le, got :$sense"))
+    function ArcSetRow(
+        arcs::Union{AbstractVector{Tuple{Int, Int}}, AbstractSet{Tuple{Int, Int}}},
+        sense::Symbol,
+        rhs::Int,
+    )
+        if !(sense in (:ge, :le))
+            throw(ArgumentError("sense must be :ge or :le, got :$sense"))
+        end
         return new(Set{Tuple{Int, Int}}(arcs), sense, rhs)
     end
 end
@@ -126,8 +143,15 @@ Base.:(==)(r1::ArcSetRow, r2::ArcSetRow) = (
 )
 Base.hash(r::ArcSetRow, h::UInt) = hash((r.arcs, r.sense, r.rhs), h)
 
-"Coefficient of the path `p` in the row `row`: the number of its arcs in `row.arcs` (0 for artificial paths)."
-arc_set_coefficient(row::ArcSetRow, p::Path) = p.artificial ? 0 : count(in(row.arcs), p.arcs)
+"""
+Coefficient of the path `p` in the row `row`: the number of its arcs in
+`row.arcs` (0 for artificial paths).
+"""
+arc_set_coefficient(row::ArcSetRow, p::Path) = (
+    p.artificial
+    ? 0
+    : count(in(row.arcs), p.arcs)
+)
 
 """
 Objective coefficient of the slack of an arc-set row: the cost of an
@@ -229,11 +253,15 @@ function generate_artificial_paths(
     for k in data.N_depots
         append!(end_depots, repeat([k], data.v_end[k]))
     end
-    append!(end_depots,
+    append!(
+        end_depots,
         repeat(
-            data.N_depots, 
-            outer = Int(ceil((data.n_vehicles - sum(values(data.v_end))) / data.n_depots))
-        )
+            data.N_depots,
+            outer = Int(ceil(
+                (data.n_vehicles - sum(values(data.v_end)))
+                / data.n_depots
+            )),
+        ),
     )
     end_depots = end_depots[1:data.n_vehicles]
     
@@ -348,7 +376,7 @@ function path_formulation_build_model(
     data::EVRPData,
     pool::ColumnPool,
     ;
-    Env = nothing,
+    Env::Union{Nothing, Gurobi.Env} = nothing,
 )
     if isnothing(Env)
         model = @suppress Model(Gurobi.Optimizer)
@@ -449,9 +477,13 @@ Add the arc-set row `row` to the master, over its active columns, with a
 nonnegative slack variable at cost `ARC_SET_SLACK_COST`.
 """
 function add_arc_set_row!(rmp::RestrictedMaster, row::ArcSetRow)
-    haskey(rmp.arc_set_rows, row) && throw(ArgumentError("Arc-set row already in the master: $row"))
+    if haskey(rmp.arc_set_rows, row)
+        throw(ArgumentError("Arc-set row already in the master: $row"))
+    end
     rmp.arc_set_rows[row] = add_row_with_slack!(
-        rmp, p -> arc_set_coefficient(row, p), row.sense, row.rhs,
+        rmp,
+        (p::Path) -> arc_set_coefficient(row, p),
+        row.sense, row.rhs,
     )
     return
 end
@@ -463,11 +495,14 @@ Coefficient of the path `p` in the 2-path cut on the vertex set `W`: the
 number of its arcs that enter `W` (0 for artificial paths).
 """
 two_path_coefficient(W::Vector{Int}, p::Path) = (
-    p.artificial 
-    ? 0 
+    p.artificial
+    ? 0
     : count(
-        ((i, j),) -> j in W && !(i in W), 
-        p.arcs
+        ((i, j)::Tuple{Int, Int}) -> (
+            j in W
+            && !(i in W)
+        ),
+        p.arcs,
     )
 )
 
@@ -484,9 +519,13 @@ function add_two_path_cuts!(
     cuts::Vector{Tuple{Float64, Vector{Int}}},
 )
     for (_, W) in cuts
-        haskey(rmp.two_path_cuts, W) && throw(ArgumentError("2-path cut already in the master: $W"))
+        if haskey(rmp.two_path_cuts, W)
+            throw(ArgumentError("2-path cut already in the master: $W"))
+        end
         rmp.two_path_cuts[W] = add_row_with_slack!(
-            rmp, p -> two_path_coefficient(W, p), :ge, 2,
+            rmp,
+            (p::Path) -> two_path_coefficient(W, p),
+            :ge, 2,
         )
     end
     return
@@ -571,7 +610,10 @@ function add_paths_to_path_model!(
         end
     end
     mp_constraint_end_time = time()
-    mp_constraint_time = round(mp_constraint_end_time - mp_constraint_start_time, digits = 3)
+    mp_constraint_time = round(
+        mp_constraint_end_time - mp_constraint_start_time,
+        digits = 3,
+    )
     return mp_constraint_time
 end
 
@@ -617,7 +659,10 @@ function path_formulation_column_generation_solve_linear_relaxation!(
     push!(CG_params["μ"], CGLP_results["μ"])
     push!(CG_params["ν"], CGLP_results["ν"])
     push!(CG_params["λ"], CGLP_results["λ"])
-    push!(CG_params["lp_relaxation_solution_time_taken"], round(mp_solution_end_time - mp_solution_start_time, digits = 3))
+    push!(
+        CG_params["lp_relaxation_solution_time_taken"],
+        round(mp_solution_end_time - mp_solution_start_time, digits = 3),
+    )
 
     return CGLP_results
 end
@@ -692,7 +737,10 @@ function path_formulation_column_generation_find_nondominated_paths(
         if timed_out
             push!(CG_params["sp_base_time_taken"], subpath_labels_total_time)
             push!(CG_params["sp_full_time_taken"], path_labels_total_time)
-            push!(CG_params["sp_total_time_taken"], subpath_labels_total_time + path_labels_total_time)
+            push!(
+                CG_params["sp_total_time_taken"],
+                subpath_labels_total_time + path_labels_total_time,
+            )
             push!(CG_params["number_of_new_paths"], generated_paths_count)
             return (true, generated_paths, generated_paths_count)
         end
@@ -734,7 +782,10 @@ function path_formulation_column_generation_find_nondominated_paths(
         if timed_out
             push!(CG_params["sp_base_time_taken"], subpath_labels_total_time)
             push!(CG_params["sp_full_time_taken"], path_labels_total_time)
-            push!(CG_params["sp_total_time_taken"], subpath_labels_total_time + path_labels_total_time)
+            push!(
+                CG_params["sp_total_time_taken"],
+                subpath_labels_total_time + path_labels_total_time,
+            )
             push!(CG_params["number_of_new_paths"], generated_paths_count)
             return (true, generated_paths, generated_paths_count)
         end
@@ -742,7 +793,10 @@ function path_formulation_column_generation_find_nondominated_paths(
 
     push!(CG_params["sp_base_time_taken"], subpath_labels_total_time)
     push!(CG_params["sp_full_time_taken"], path_labels_total_time)
-    push!(CG_params["sp_total_time_taken"], subpath_labels_total_time + path_labels_total_time)
+    push!(
+        CG_params["sp_total_time_taken"],
+        subpath_labels_total_time + path_labels_total_time,
+    )
     push!(CG_params["number_of_new_paths"], generated_paths_count)
     return (false, generated_paths, generated_paths_count)
 end
@@ -803,7 +857,11 @@ function path_formulation_column_generation!(
             break
         end
 
-        (timed_out, generated_paths, generated_paths_count) = path_formulation_column_generation_find_nondominated_paths(
+        (
+            timed_out,
+            generated_paths,
+            generated_paths_count,
+        ) = path_formulation_column_generation_find_nondominated_paths(
             data,
             graph,
             settings,
@@ -831,8 +889,10 @@ function path_formulation_column_generation!(
         )
         if !isnothing(on_iteration)
             on_iteration((
-                iteration = counter, objective = CG_params["objective"][counter],
-                n_columns = n_active_columns(rmp.pool), n_new_columns = generated_paths_count,
+                iteration = counter,
+                objective = CG_params["objective"][counter],
+                n_columns = n_active_columns(rmp.pool),
+                n_new_columns = generated_paths_count,
             ))
         end
         add_message!(
@@ -872,15 +932,33 @@ function path_formulation_column_generation!(
     CG_params["time_limit_reached"] = timed_out
     CG_params["errored"] = CGLP_results["errored"]
     CG_params["artificial"] = CGLP_results["artificial"]
-    CG_params["lp_relaxation_time_taken"] = sum.(zip(CG_params["lp_relaxation_constraint_time_taken"], CG_params["lp_relaxation_solution_time_taken"]))
+    CG_params["lp_relaxation_time_taken"] = sum.(zip(
+        CG_params["lp_relaxation_constraint_time_taken"],
+        CG_params["lp_relaxation_solution_time_taken"],
+    ))
     CG_params["lp_relaxation_time_taken_total"] = sum(CG_params["lp_relaxation_time_taken"])
     CG_params["sp_base_time_taken_total"] = sum(CG_params["sp_base_time_taken"])
     CG_params["sp_full_time_taken_total"] = sum(CG_params["sp_full_time_taken"])
-    CG_params["sp_time_taken_total"] = CG_params["sp_base_time_taken_total"] + CG_params["sp_full_time_taken_total"]
-    CG_params["lp_relaxation_time_taken_mean"] = CG_params["lp_relaxation_time_taken_total"] / length(CG_params["lp_relaxation_time_taken"])
-    CG_params["sp_base_time_taken_mean"] = CG_params["sp_base_time_taken_total"] / length(CG_params["sp_base_time_taken"])
-    CG_params["sp_full_time_taken_mean"] = CG_params["sp_full_time_taken_total"] / length(CG_params["sp_full_time_taken"])
-    CG_params["sp_time_taken_mean"] = CG_params["sp_base_time_taken_mean"] + CG_params["sp_full_time_taken_mean"]
+    CG_params["sp_time_taken_total"] = (
+        CG_params["sp_base_time_taken_total"]
+        + CG_params["sp_full_time_taken_total"]
+    )
+    CG_params["lp_relaxation_time_taken_mean"] = (
+        CG_params["lp_relaxation_time_taken_total"]
+        / length(CG_params["lp_relaxation_time_taken"])
+    )
+    CG_params["sp_base_time_taken_mean"] = (
+        CG_params["sp_base_time_taken_total"]
+        / length(CG_params["sp_base_time_taken"])
+    )
+    CG_params["sp_full_time_taken_mean"] = (
+        CG_params["sp_full_time_taken_total"]
+        / length(CG_params["sp_full_time_taken"])
+    )
+    CG_params["sp_time_taken_mean"] = (
+        CG_params["sp_base_time_taken_mean"]
+        + CG_params["sp_full_time_taken_mean"]
+    )
 
     add_message!(
         printlist, 
@@ -925,7 +1003,10 @@ function path_formulation_solve_integer_model!(
             "errored" => false,
             "objective" => objective_value(model),
             "z" => column_values(z, pool),
-            "time_taken" => round(CGIP_solution_end_time - CGIP_solution_start_time, digits = 3),
+            "time_taken" => round(
+                CGIP_solution_end_time - CGIP_solution_start_time,
+                digits = 3,
+            ),
         )
         CGIP_results["artificial"] = uses_artificial_columns(CGIP_results["z"], pool)
     end
@@ -946,8 +1027,8 @@ function detect_cycle_in_path(
 
     # finds first and last occurrences of node
     nodes = get_nodes(p)
-    start_ind = findfirst(x -> x == node, nodes)
-    end_ind = findlast(x -> x == node, nodes)
+    start_ind = findfirst((x::Int) -> x == node, nodes)
+    end_ind = findlast((x::Int) -> x == node, nodes)
     return nodes[start_ind:end_ind]
 end
 
@@ -957,7 +1038,7 @@ function detect_cycles_in_path_solution(
 )
     cycles = Dict{Int, Set{Int}}()
     for p in path_results
-        for node in findall(x -> x > 1, p.served)
+        for node in findall((x::Int) -> x > 1, p.served)
             if !(node in keys(cycles))
                 cycles[node] = Set{Int}()
             end
@@ -1022,7 +1103,11 @@ function enumerate_violated_path_SR3_inequalities(
             push!(S_list, (violation, Tuple(S)))
         end
     end
-    sort!(S_list, by = x -> x[1], rev = true)
+    sort!(
+        S_list,
+        by = (x::Tuple{Float64, NTuple{3, Int}}) -> x[1],
+        rev = true,
+    )
     return S_list
 end
 
@@ -1030,9 +1115,13 @@ function select_representative_violated_path_SR3_inequalities(
     SR3_list_in::Vector{Tuple{Float64, NTuple{3, Int}}},
     data::EVRPData,
 )
-
     function find_closest_triplet(
-        clique::Tuple{Float64, Tuple{Vararg{Int}}, Tuple{Vararg{Int}}, Tuple{Vararg{Int}}},
+        clique::Tuple{
+            Float64,
+            Tuple{Vararg{Int}},
+            Tuple{Vararg{Int}},
+            Tuple{Vararg{Int}},
+        },
         data::EVRPData,
     )
         @assert length(clique[2]) ≥ 1
@@ -1048,24 +1137,53 @@ function select_representative_violated_path_SR3_inequalities(
         return S
     end
 
-    found_cliques = Tuple{Float64, Tuple{Vararg{Int}}, Tuple{Vararg{Int}}, Tuple{Vararg{Int}}}[]
+    found_cliques = Tuple{
+        Float64,
+        Tuple{Vararg{Int}},
+        Tuple{Vararg{Int}},
+        Tuple{Vararg{Int}},
+    }[]
     SR3_list = copy(SR3_list_in)
     while length(SR3_list) != 0
         f_found = 0.0
         local found_triples
         local clique
         for (i, (f, S)) in enumerate(SR3_list)
-            c1 = Tuple(vcat([S[3]],
-                [setdiff(S_, S)[1] for (f_, S_) in union(SR3_list[1:i-1], SR3_list[i+1:end])
-                if isapprox(f, f_, atol=1e-12) && S[1] in S_ && S[2] in S_],
+            c1 = Tuple(vcat(
+                [S[3]],
+                [
+                    setdiff(S_, S)[1]
+                    for (f_, S_) in union(SR3_list[1:i-1], SR3_list[i+1:end])
+                        if (
+                            isapprox(f, f_, atol = 1e-12)
+                            && S[1] in S_
+                            && S[2] in S_
+                        )
+                ],
             ))
-            c2 = Tuple(vcat([S[2]],
-                [setdiff(S_, S)[1] for (f_, S_) in union(SR3_list[1:i-1], SR3_list[i+1:end])
-                if isapprox(f, f_, atol=1e-12) && S[1] in S_ && S[3] in S_],
+            c2 = Tuple(vcat(
+                [S[2]],
+                [
+                    setdiff(S_, S)[1]
+                    for (f_, S_) in union(SR3_list[1:i-1], SR3_list[i+1:end])
+                        if (
+                            isapprox(f, f_, atol = 1e-12)
+                            && S[1] in S_
+                            && S[3] in S_
+                        )
+                ],
             ))
-            c3 = Tuple(vcat([S[1]],
-                [setdiff(S_, S)[1] for (f_, S_) in union(SR3_list[1:i-1], SR3_list[i+1:end])
-                if isapprox(f, f_, atol=1e-12) && S[2] in S_ && S[3] in S_],
+            c3 = Tuple(vcat(
+                [S[1]],
+                [
+                    setdiff(S_, S)[1]
+                    for (f_, S_) in union(SR3_list[1:i-1], SR3_list[i+1:end])
+                        if (
+                            isapprox(f, f_, atol = 1e-12)
+                            && S[2] in S_
+                            && S[3] in S_
+                        )
+                ],
             ))
             clique = (f, c1, c2, c3)
             found_triples = [
@@ -1073,8 +1191,12 @@ function select_representative_violated_path_SR3_inequalities(
                 for i in clique[2], j in clique[3], k in clique[4]
             ]
             matches_in_SR3_list = [
-                (f_, S_) for (f_, S_) in SR3_list
-                    if (S_ in found_triples && isapprox(f, f_, atol=1e-12))
+                (f_, S_)
+                for (f_, S_) in SR3_list
+                    if (
+                        S_ in found_triples
+                        && isapprox(f, f_, atol = 1e-12)
+                    )
             ]
             if length(found_triples) == length(matches_in_SR3_list)
                 f_found = f
@@ -1085,8 +1207,12 @@ function select_representative_violated_path_SR3_inequalities(
             break
         end
         SR3_list = [
-            (f_, S_) for (f_, S_) in SR3_list
-                if !(S_ in found_triples && f_found ≈ f_)
+            (f_, S_)
+            for (f_, S_) in SR3_list
+                if !(
+                    S_ in found_triples
+                    && f_found ≈ f_
+                )
         ]
         push!(found_cliques, clique)
     end
@@ -1096,12 +1222,17 @@ function select_representative_violated_path_SR3_inequalities(
     ]
     SR3_list_final = vcat(
         Tuple{Float64, NTuple{3, Int}}[
-            (f, S) for (f, S) in SR3_list_in
+            (f, S)
+            for (f, S) in SR3_list_in
                 if S in select_triples
         ],
         SR3_list,
     )
-    return sort(SR3_list_final, by = x -> x[1], rev = true)
+    return sort(
+        SR3_list_final,
+        by = (x::Tuple{Float64, NTuple{3, Int}}) -> x[1],
+        rev = true,
+    )
 end
 
 function enumerate_violated_path_SRnk_inequalities(
@@ -1120,7 +1251,11 @@ function enumerate_violated_path_SRnk_inequalities(
             push!(S_list, (violation, Tuple(S)))
         end
     end
-    sort!(S_list, by = x -> x[1], rev = true)
+    sort!(
+        S_list,
+        by = (x::Tuple{Float64, Tuple{Vararg{Int}}}) -> x[1],
+        rev = true,
+    )
     return S_list
 end
 
@@ -1161,7 +1296,10 @@ function expand_ngroute_neighborhoods!(
         return (false, 0)
     end
     delete_paths_with_found_cycles_from_model!(rmp, cycles_lookup, data)
-    entries_changed = modify_ng_neighborhoods_with_found_cycles!(ng_neighborhoods, cycles_lookup)
+    entries_changed = modify_ng_neighborhoods_with_found_cycles!(
+        ng_neighborhoods,
+        cycles_lookup,
+    )
     return (true, entries_changed)
 end
 
@@ -1181,12 +1319,21 @@ function separate_SR3_cuts(
 )
     (; max_SR3_cuts, randomize_cuts, verbose) = options
     generated_SR3_list = enumerate_violated_path_SR3_inequalities(lp_paths, data)
-    add_message!(printlist, "Found SR3 cuts:\t\t\t$(length(generated_SR3_list))\n", verbose)
+    add_message!(
+        printlist,
+        "Found SR3 cuts:\t\t\t$(length(generated_SR3_list))\n",
+        verbose,
+    )
     if length(generated_SR3_list) != 0
         generated_SR3_list = select_representative_violated_path_SR3_inequalities(
-            generated_SR3_list, data,
+            generated_SR3_list,
+            data,
         )
-        add_message!(printlist, "Selected SR3 cuts:\t\t$(length(generated_SR3_list))\n", verbose)
+        add_message!(
+            printlist,
+            "Selected SR3 cuts:\t\t$(length(generated_SR3_list))\n",
+            verbose,
+        )
     end
 
     # sample cuts if too many
@@ -1202,7 +1349,11 @@ function separate_SR3_cuts(
     else
         implemented_SR3_list = generated_SR3_list[1:max_SR3_cuts]
     end
-    add_message!(printlist, "Sampled SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
+    add_message!(
+        printlist,
+        "Sampled SR3 cuts:\t\t$(length(implemented_SR3_list))\n",
+        verbose,
+    )
     return implemented_SR3_list
 end
 
@@ -1213,21 +1364,25 @@ The 2-path cuts violated by the LP solution with paths `lp_paths`, other
 than those in `rmp`, with the set size and number of cuts of `options`
 (see `separate_two_path_cuts` in two_path_cuts.jl).
 """
-separate_two_path_cuts(
+function separate_two_path_cuts(
     lp_paths::Vector{Tuple{Float64, Path}},
     rmp::RestrictedMaster,
     data::EVRPData,
     settings::ProblemSettings,
     options::CGOptions,
     printlist::Vector{String},
-) = separate_two_path_cuts(
-    lp_paths, data, settings;
-    max_set_size = options.max_two_path_set_size,
-    max_cuts = options.max_two_path_cuts,
-    existing = keys(rmp.two_path_cuts),
-    printlist = printlist,
-    verbose = options.verbose,
 )
+    return separate_two_path_cuts(
+        lp_paths,
+        data, settings,
+        ;
+        max_set_size = options.max_two_path_set_size,
+        max_cuts = options.max_two_path_cuts,
+        existing = keys(rmp.two_path_cuts),
+        printlist = printlist,
+        verbose = options.verbose,
+    )
+end
 
 """
     NodeResult
@@ -1329,6 +1484,33 @@ function solve_node!(
     on_phase::Union{Nothing, Function} = nothing,
     on_iteration::Union{Nothing, Function} = nothing,
 )
+    function result(
+        status::Symbol,
+        objective::Float64,
+        z::Vector{Float64},
+        paths::Vector{Tuple{Float64, Path}},
+    )
+        return NodeResult(
+            status, objective, z, paths,
+            isempty(detect_cycles_in_path_solution([p for (_, p) in paths])),
+            n_CG_iterations, n_ngroute_expansions, n_two_path_rounds, n_SR3_rounds,
+            time() - start_time,
+        )
+    end
+    function report_iteration(
+        it::NamedTuple,
+        phase_info::NamedTuple,
+        n_CG_iterations_before::Int,
+    )
+        return on_iteration((;
+            phase_info...,
+            objective = it.objective,
+            n_CG_iterations = n_CG_iterations_before + it.iteration,
+            n_columns = it.n_columns,
+            n_new_columns = it.n_new_columns,
+        ))
+    end
+
     start_time = time()
     n_CG_iterations = 0
     n_ngroute_expansions = 0
@@ -1337,35 +1519,36 @@ function solve_node!(
     objective_before_cuts = -Inf
     (phase, change) = (:start, 0)
 
-    result(status, objective, z, paths) = NodeResult(
-        status, objective, z, paths,
-        isempty(detect_cycles_in_path_solution([p for (_, p) in paths])),
-        n_CG_iterations, n_ngroute_expansions, n_two_path_rounds, n_SR3_rounds,
-        time() - start_time,
-    )
-
     while true
         phase_info = (
-            phase = phase, change = change,
+            phase = phase,
+            change = change,
             n_ngroute_expansions = n_ngroute_expansions,
-            n_two_path_rounds = n_two_path_rounds, n_SR3_rounds = n_SR3_rounds,
+            n_two_path_rounds = n_two_path_rounds,
+            n_SR3_rounds = n_SR3_rounds,
         )
         n_CG_iterations_before = n_CG_iterations
-        report_iteration(it) = on_iteration((;
-            phase_info...,
-            objective = it.objective,
-            n_CG_iterations = n_CG_iterations_before + it.iteration,
-            n_columns = it.n_columns, n_new_columns = it.n_new_columns,
-        ))
         (timed_out, lp, CG_params) = path_formulation_column_generation!(
-            rmp, data, graph, settings, options, printlist,
+            rmp,
+            data, graph, settings, options,
+            printlist,
             ;
             ng_neighborhoods = ng_neighborhoods,
             time_limit = time_limit - (time() - start_time),
-            on_iteration = isnothing(on_iteration) ? nothing : report_iteration,
+            on_iteration = (
+                isnothing(on_iteration)
+                ? nothing
+                : (it::NamedTuple) -> report_iteration(
+                    it,
+                    phase_info, n_CG_iterations_before,
+                )
+            ),
         )
         n_CG_iterations += CG_params["counter"]
-        if lp["errored"] || CG_params["cycled"]
+        if (
+            lp["errored"]
+            || CG_params["cycled"]
+        )
             return result(:errored, NaN, Float64[], Tuple{Float64, Path}[])
         end
         lp_paths = collect_path_solution_support(lp, rmp.pool, data)
@@ -1373,21 +1556,35 @@ function solve_node!(
             return result(:timed_out, lp["objective"], lp["z"], lp_paths)
         end
         if !isnothing(on_phase)
-            on_phase((; phase_info..., objective = lp["objective"], n_CG_iterations = n_CG_iterations))
+            on_phase((;
+                phase_info...,
+                objective = lp["objective"],
+                n_CG_iterations = n_CG_iterations,
+            ))
         end
         # Read before the master is modified below, which discards the solution
-        if lp["artificial"] || uses_slacks(rmp)
+        if (
+            lp["artificial"]
+            || uses_slacks(rmp)
+        )
             return result(:infeasible, lp["objective"], lp["z"], lp_paths)
         end
 
         if options.use_adaptive_ngroute
             (found_cycles, entries_changed) = expand_ngroute_neighborhoods!(
-                rmp, ng_neighborhoods, lp_paths, data,
+                rmp,
+                ng_neighborhoods,
+                lp_paths,
+                data,
             )
             if found_cycles
                 n_ngroute_expansions += 1
                 (phase, change) = (:ngroute, entries_changed)
-                add_message!(printlist, "Expanded ng-route neighborhoods by $(entries_changed)\n", options.verbose)
+                add_message!(
+                    printlist,
+                    "Expanded ng-route neighborhoods by $(entries_changed)\n",
+                    options.verbose,
+                )
                 continue
             end
         end
@@ -1398,7 +1595,11 @@ function solve_node!(
         end
 
         if options.use_two_path_cuts
-            cuts = separate_two_path_cuts(lp_paths, rmp, data, settings, options, printlist)
+            cuts = separate_two_path_cuts(
+                lp_paths,
+                rmp, data, settings, options,
+                printlist,
+            )
             if !isempty(cuts)
                 add_two_path_cuts!(rmp, cuts)
                 n_two_path_rounds += 1
@@ -1429,23 +1630,39 @@ function solve_node!(
 end
 
 function parse_pricing_method(method::String)
-    method == "subpath" && return SubpathStitching()
-    method == "monodirectional" && return Monodirectional()
-    method == "bidirectional" && return Bidirectional()
-    throw(ArgumentError("Unknown method \"$method\": expected \"subpath\", \"monodirectional\" or \"bidirectional\"."))
+    if method == "subpath"
+        return SubpathStitching()
+    end
+    if method == "monodirectional"
+        return Monodirectional()
+    end
+    if method == "bidirectional"
+        return Bidirectional()
+    end
+    throw(ArgumentError(
+        "Unknown method \"$method\": "
+        * "expected \"subpath\", \"monodirectional\" or \"bidirectional\"."
+    ))
 end
 
 function parse_exploration_method(method::String)
-    method == "bestfirst" && return BestFirst()
-    method == "breadthfirst" && return BreadthFirst()
-    throw(ArgumentError("Unknown pricing_exploration_method \"$method\": expected \"bestfirst\" or \"breadthfirst\"."))
+    if method == "bestfirst"
+        return BestFirst()
+    end
+    if method == "breadthfirst"
+        return BreadthFirst()
+    end
+    throw(ArgumentError(
+        "Unknown pricing_exploration_method \"$method\": "
+        * "expected \"bestfirst\" or \"breadthfirst\"."
+    ))
 end
 
 function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
-    data::EVRPData, 
+    data::EVRPData,
     graph::EVRPGraph,
     ;
-    Env = nothing,
+    Env::Union{Nothing, Gurobi.Env} = nothing,
     method::String = "subpath",
     use_time_windows::Bool = false,
     use_load::Bool = false,
@@ -1472,7 +1689,11 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
     settings = ProblemSettings(
         use_load = use_load,
         use_time_windows = use_time_windows,
-        charging_function = (use_nonlinear_charging ? charging_function : LinearCharging()),
+        charging_function = (
+            use_nonlinear_charging
+            ? charging_function
+            : LinearCharging()
+        ),
     )
     options = CGOptions(
         pricing_method = parse_pricing_method(method),
@@ -1610,7 +1831,7 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
 
     rmp = path_formulation_build_model(
         data, pool,
-        ; 
+        ;
         Env = Env,
     )
 
@@ -1634,7 +1855,13 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         iteration_params["errored"] = false
         iteration_params["method"] = "none"
         iteration_params["ngroute_neighborhoods_expanded"] = 0
-        iteration_params["ngroute_neighborhood_size"] = (data.n_customers + data.n_charging) * mean(ng_neighborhoods[data.N_customers, vcat(data.N_customers, data.N_charging)])
+        iteration_params["ngroute_neighborhood_size"] = (
+            (data.n_customers + data.n_charging)
+            * mean(ng_neighborhoods[
+                data.N_customers,
+                vcat(data.N_customers, data.N_charging),
+            ])
+        )
         iteration_params["cycles_lookup_length"] = 0
         iteration_params["implemented_two_path_cuts_count"] = 0
         iteration_params["implemented_SR3_cuts_count"] = 0
@@ -1654,7 +1881,10 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         push!(CG_all_params, CG_params)
         push!(CG_all_ng_neighborhoods, copy(ng_neighborhoods))
 
-        if CGLP_results["errored"] || CG_params["cycled"]
+        if (
+            CGLP_results["errored"]
+            || CG_params["cycled"]
+        )
             add_message!(printlist, "Terminating column generation...\n", verbose)
             iteration_params["errored"] = true
             break
@@ -1688,18 +1918,35 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
         iteration_params["CGIP_objective"] = CGIP_results["objective"]
         iteration_params["CGIP_time_taken"] = CGIP_results["time_taken"]
         iteration_params["CGIP_artificial"] = CGIP_results["artificial"]
-        iteration_params["CG_LP_IP_gap"] = 1.0 - CGLP_results["objective"] / CGIP_results["objective"]
+        iteration_params["CG_LP_IP_gap"] = (
+            1.0
+            - CGLP_results["objective"] / CGIP_results["objective"]
+        )
         CGIP_results["paths"] = collect_path_solution_support(
-            CGIP_results, pool, data, 
+            CGIP_results, pool, data,
         )
         for message in [
             @sprintf("\n"),
-            @sprintf("Time taken (CG) (s):  %9.3f s\n", iteration_params["CG_time_taken"]),
-            @sprintf("(CGLP) Objective:         %.4e\n", iteration_params["CGLP_objective"]),
-
-            @sprintf("Time taken (IP) (s):  %9.3f s\n", iteration_params["CGIP_time_taken"]),
-            @sprintf("(CGIP) Objective:         %.4e\n", iteration_params["CGIP_objective"]),
-            @sprintf("%% gap:                %9.3f %%\n", iteration_params["CG_LP_IP_gap"] * 100.0),
+            @sprintf(
+                "Time taken (CG) (s):  %9.3f s\n",
+                iteration_params["CG_time_taken"],
+            ),
+            @sprintf(
+                "(CGLP) Objective:         %.4e\n",
+                iteration_params["CGLP_objective"],
+            ),
+            @sprintf(
+                "Time taken (IP) (s):  %9.3f s\n",
+                iteration_params["CGIP_time_taken"],
+            ),
+            @sprintf(
+                "(CGIP) Objective:         %.4e\n",
+                iteration_params["CGIP_objective"],
+            ),
+            @sprintf(
+                "%% gap:                %9.3f %%\n",
+                iteration_params["CG_LP_IP_gap"] * 100.0,
+            ),
         ]
             add_message!(printlist, message, verbose)
         end
@@ -1713,34 +1960,59 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             iteration_params["converged"] = true
         end
 
-        if CG_params["converged"] && !continue_flag && !converged && use_adaptive_ngroute
+        if (
+            CG_params["converged"]
+            && !continue_flag
+            && !converged
+            && use_adaptive_ngroute
+        )
             # see if any path in solution was non-elementary
             (found_cycles, entries_changed) = expand_ngroute_neighborhoods!(
-                rmp, ng_neighborhoods, CGLP_results["paths"], data,
+                rmp,
+                ng_neighborhoods,
+                CGLP_results["paths"],
+                data,
             )
             if found_cycles
                 continue_flag = true
                 iteration_params["method"] = "use_adaptive_ngroute"
                 iteration_params["ngroute_neighborhoods_expanded"] = entries_changed
             end
-            add_message!(printlist, "Expanded ng-route ng_neighborhoods by $(entries_changed)\n", verbose)
+            add_message!(
+                printlist,
+                "Expanded ng-route ng_neighborhoods by $(entries_changed)\n",
+                verbose,
+            )
             add_message!(printlist, "\n", verbose)
         end
 
-        if CG_params["converged"] && !continue_flag && !converged && use_two_path_cuts
+        if (
+            CG_params["converged"]
+            && !continue_flag
+            && !converged
+            && use_two_path_cuts
+        )
             # if no path in solution was non-elementary,
             # generate violated 2-path inequalities
             implemented_two_path_list = separate_two_path_cuts(
-                CGLP_results["paths"], rmp, data, settings, options, printlist,
+                CGLP_results["paths"],
+                rmp, data, settings, options,
+                printlist,
             )
 
             if length(implemented_two_path_list) != 0
                 # Add violated inequalities to master problem
                 add_two_path_cuts!(rmp, implemented_two_path_list)
                 iteration_params["method"] = "use_two_path_cuts"
-                iteration_params["implemented_two_path_cuts_count"] = length(implemented_two_path_list)
+                iteration_params["implemented_two_path_cuts_count"] = (
+                    length(implemented_two_path_list)
+                )
                 continue_flag = true
-                add_message!(printlist, "Imposed 2-path cuts:\t\t$(length(implemented_two_path_list))\n", verbose)
+                add_message!(
+                    printlist,
+                    "Imposed 2-path cuts:\t\t$(length(implemented_two_path_list))\n",
+                    verbose,
+                )
                 for (val, W) in implemented_two_path_list
                     add_message!(printlist, "$W: $val\n", verbose)
                 end
@@ -1748,11 +2020,18 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
             end
         end
 
-        if CG_params["converged"] && !continue_flag && !converged && use_SR3_cuts
+        if (
+            CG_params["converged"]
+            && !continue_flag
+            && !converged
+            && use_SR3_cuts
+        )
             # if no path in solution was non-elementary and no 2-path
             # inequality was violated, generate violated SR3 inequalities
             implemented_SR3_list = separate_SR3_cuts(
-                CGLP_results["paths"], data, options, printlist,
+                CGLP_results["paths"],
+                data, options,
+                printlist,
             )
 
             if length(implemented_SR3_list) != 0
@@ -1760,9 +2039,15 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
                 # Add violated inequalities to master problem
                 add_SR3_constraints_to_path_model!(rmp, implemented_SR3_list)
                 iteration_params["method"] = "use_SR3_cuts"
-                iteration_params["implemented_SR3_cuts_count"] = length(implemented_SR3_list)
+                iteration_params["implemented_SR3_cuts_count"] = (
+                    length(implemented_SR3_list)
+                )
                 continue_flag = true
-                add_message!(printlist, "Imposed SR3 cuts:\t\t$(length(implemented_SR3_list))\n", verbose)
+                add_message!(
+                    printlist,
+                    "Imposed SR3 cuts:\t\t$(length(implemented_SR3_list))\n",
+                    verbose,
+                )
                 for (val, S) in implemented_SR3_list
                     add_message!(printlist, "$S: $val\n", verbose)
                 end
@@ -1792,17 +2077,24 @@ function path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts(
 
     (some_paths, z_dict) = state_pair_dicts(pool, rmp.z)
     return (
-        CGLP_all_results, CGIP_all_results, CG_all_params, CG_all_ng_neighborhoods, all_params, printlist, 
-        some_paths, rmp.model, z_dict, rmp.SR3_constraints
+        CGLP_all_results,
+        CGIP_all_results,
+        CG_all_params,
+        CG_all_ng_neighborhoods,
+        all_params,
+        printlist,
+        some_paths,
+        rmp.model,
+        z_dict,
+        rmp.SR3_constraints,
     )
 end
 
 
 function collect_path_solution_support(
-    results, 
+    results::Dict{String, Any},
     pool::ColumnPool,
     data::EVRPData,
-    ;
 )
     results_paths = Tuple{Float64, Path}[]
     for (id, val) in enumerate(results["z"])
@@ -1813,7 +2105,7 @@ function collect_path_solution_support(
 
     sort!(
         results_paths,
-        by = x -> (-compute_path_cost(data, x[2]), -x[1]),
+        by = (x::Tuple{Float64, Path}) -> (-compute_path_cost(data, x[2]), -x[1]),
     )
     return results_paths
 end
@@ -1884,7 +2176,7 @@ function write_path_solution_metrics!(
     metrics::Dict{String, Any},
     fp::String,
 )
-    open(fp, "w+") do io
+    open(fp, "w+") do io::IO
         @printf(io, "Total cost:          %12d\n", metrics["total_cost"])
         @printf(io, "No. of recharges:    %12d\n", metrics["n_recharges"])
         @printf(io, "No. of vehicles:     %12d\n", metrics["n_vehicles_used"])
