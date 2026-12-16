@@ -4,7 +4,8 @@
 using Test
 using ElectricRouting
 using ElectricRouting: create_new_npath_label, compute_new_npath, npath_dominates,
-    convert_npath_label_to_path, NoCuts, reverse_data, reflect_charging_time, min_join_time
+    convert_npath_label_to_path, NoCuts, reverse_data, reflect_charging_time,
+    compute_min_join_time
 
 const DATA_DIR = joinpath(@__DIR__, "..", "data", "evrptw_multidepot")
 
@@ -104,7 +105,7 @@ end
                 (i, j) = (nodes[k], nodes[k+1])
                 joined = (
                     !isnothing(p) && !isnothing(b)
-                    && min_join_time(p.f, b.f, data.q[i, j], data.t[i, j], B) ≤ 1e-6
+                    && compute_min_join_time(p.f, b.f, data.q[i, j], data.t[i, j], B) ≤ 1e-6
                 )
                 @test joined == feasible
             end

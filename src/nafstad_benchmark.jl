@@ -9,10 +9,11 @@ Stålhane (2025): the benchmark for methods `"monodirectional"` and
 A label carries `f`, the earliest departure time from its last node as a
 function of the state of charge y (a nondecreasing `PiecewiseLinearFunction`
 on [0, y_max]), and extends it with the forward recursion (5)-(9) of the
-paper: `shift`, `clamp_time_window_forward` and `charge_envelope_forward`, as
-`check_path_feasibility` does. Recharging is decided when the label is
-converted: `convert_npath_label_to_path` rebuilds a schedule from the route.
-Dominance is condition (25) (`pwl_dominates`) together with cost, load and
+paper: `shift_along_arc`, `clamp_time_window_forward` and
+`compute_charging_envelope_forward`, as `check_path_feasibility` does.
+Recharging is decided when the label is converted:
+`convert_npath_label_to_path` rebuilds a schedule from the route. Dominance
+is condition (25) (`check_PWL_dominates`) together with cost, load and
 ng-route resources. Charge is measured in linear-charging-time units, as
 everywhere in the code.
 """
@@ -101,13 +102,13 @@ function extend_npath_time_charge(
     current_node::Int,
     next_node::Int,
 )
-    f = shift(f, data.q[current_node, next_node], data.t[current_node, next_node])
+    f = shift_along_arc(f, data.q[current_node, next_node], data.t[current_node, next_node])
     isnothing(f) && return nothing
     (α, β) = (data.α[next_node], data.β[next_node])
     f = clamp_time_window_forward(f, α, β)
     isnothing(f) && return nothing
     if next_node in data.N_charging
-        f = clamp_time_window_forward(charge_envelope_forward(f, G, data.B), α, β)
+        f = clamp_time_window_forward(compute_charging_envelope_forward(f, G, data.B), α, β)
     end
     return f
 end
@@ -169,7 +170,7 @@ end
 
 Whether `p1` dominates `p2` (both at the same node): no larger reduced cost
 (cut-aware), load and ng-route memory, and f₁ ≤ f₂ wherever f₂ is defined
-(condition (25) of Nafstad et al. 2025, `pwl_dominates`). Cheaper tests come
+(condition (25) of Nafstad et al. 2025, `check_PWL_dominates`). Cheaper tests come
 first.
 """
 function npath_dominates(
@@ -193,7 +194,7 @@ function npath_dominates(
         return false
     end
     # Time and charge
-    return pwl_dominates(p1.f, p2.f)
+    return check_PWL_dominates(p1.f, p2.f)
 end
 
 """
@@ -382,13 +383,13 @@ function npath_charging_targets(
     f = PiecewiseLinearFunction([0.0, data.B], [α, α])
     for k in 2:m
         i, j = nodes[k-1], nodes[k]
-        f = shift(f, data.q[i, j], data.t[i, j])
+        f = shift_along_arc(f, data.q[i, j], data.t[i, j])
         isnothing(f) && error("Route $nodes runs out of charge at position $k.")
         f = clamp_time_window_forward(f, data.α[j], data.β[j])
         isnothing(f) && error("Route $nodes misses the time window at position $k.")
         arrivals[k] = f
         if j in data.N_charging
-            f = clamp_time_window_forward(charge_envelope_forward(f, G, data.B), data.α[j], data.β[j])
+            f = clamp_time_window_forward(compute_charging_envelope_forward(f, G, data.B), data.α[j], data.β[j])
         end
     end
 
@@ -620,7 +621,7 @@ depot. A backward label at `j` includes `j`, so joining along an arc counts
 every node once. A route is joined only at the arc where its forward labels
 pass `time_threshold` (or at its last arc), so each route is found once.
 Forward labels beyond the threshold were not extended and take no part. The
-time and charge test is `min_join_time`: some arrival charge at `j` must fit
+time and charge test is `compute_min_join_time`: some arrival charge at `j` must fit
 both halves.
 
 Returns the minimum reduced cost of the routes from each start depot (at
@@ -707,7 +708,7 @@ function merge_npath_labels(
                             if cost ≥ best_cost
                                 continue
                             end
-                            if min_join_time(p.f, b.f, data.q[i, j], data.t[i, j], data.B) > TIME_CHARGE_TOL
+                            if compute_min_join_time(p.f, b.f, data.q[i, j], data.t[i, j], data.B) > TIME_CHARGE_TOL
                                 continue
                             end
                             best_cost = cost

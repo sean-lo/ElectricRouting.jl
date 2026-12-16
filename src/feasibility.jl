@@ -23,10 +23,11 @@ earliest departure time from the current node with state of charge at least
 y; it is nondecreasing, continuous and piecewise linear on an interval
 [0, y_max] (a `PiecewiseLinearFunction`). Starting from f(y) = 0 on [0, B]
 at the depot (leaving with less than a full battery never helps):
-- travel along (i, j) (`shift`): y ↦ f(y + q_ij) + t_ij, for y ∈ [0, y_max - q_ij];
+- travel along (i, j) (`shift_along_arc`): y ↦ f(y + q_ij) + t_ij, for
+  y ∈ [0, y_max - q_ij];
 - arrival at j (`clamp_time_window_forward`): max(α_j, ·), keeping only the
   part ≤ β_j (and ≤ T);
-- charging at a station (`charge_envelope_forward`):
+- charging at a station (`compute_charging_envelope_forward`):
   f(y) = G(y) + min_{0 ≤ y0 ≤ min(y, y_max)} (f(y0) - G(y0)) for y ∈ [0, B],
   where G = g⁻¹ is the time needed to charge from empty to y (G(y) = y for
   `LinearCharging`); it is convex for a concave g, which this recursion does
@@ -41,10 +42,7 @@ function check_path_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
-    charging_function::Union{
-        LinearCharging,
-        PiecewiseLinearIncreasingConcaveFunction,
-    } = LinearCharging(),
+    charging_function::ChargingFunction = LinearCharging(),
 )
     # Artificial paths are infeasible by construction; nothing to check.
     if p.artificial
@@ -107,7 +105,7 @@ function check_path_feasibility(
     f = PiecewiseLinearFunction([0.0, data.B], [0.0, 0.0])
     for k in 2:length(nodes)
         i, j = nodes[k-1], nodes[k]
-        f = shift(f, data.q[i, j], data.t[i, j])
+        f = shift_along_arc(f, data.q[i, j], data.t[i, j])
         if isnothing(f)
             return (false, "not enough charge to travel from node $i to node $j (position $k)")
         end
@@ -117,7 +115,11 @@ function check_path_feasibility(
             return (false, "no feasible time/charge schedule reaching node $j (position $k)")
         end
         if j in data.N_charging
-            f = clamp_time_window_forward(charge_envelope_forward(f, G, data.B), 0, data.T)
+            f = clamp_time_window_forward(
+                compute_charging_envelope_forward(f, G, data.B),
+                0,
+                data.T,
+            )
         end
     end
 
@@ -134,10 +136,7 @@ function check_paths_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
-    charging_function::Union{
-        LinearCharging,
-        PiecewiseLinearIncreasingConcaveFunction,
-    } = LinearCharging(),
+    charging_function::ChargingFunction = LinearCharging(),
 ) where {T}
     failures = Tuple{T, Int, String}[]
     for (key, paths) in pairs(some_paths)
@@ -176,10 +175,7 @@ function check_solution_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
-    charging_function::Union{
-        LinearCharging,
-        PiecewiseLinearIncreasingConcaveFunction,
-    } = LinearCharging(),
+    charging_function::ChargingFunction = LinearCharging(),
     atol::Float64 = 1e-6,
 )
     errors = String[]

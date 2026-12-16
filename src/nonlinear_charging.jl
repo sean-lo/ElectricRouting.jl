@@ -110,6 +110,9 @@ montoya_charging_function(B::Real) = PiecewiseLinearIncreasingConcaveFunction(
     [1.4, 0.6, 0.2],
 )
 
+"A charging model: `LinearCharging()` or a concave piecewise-linear charging function."
+const ChargingFunction = Union{LinearCharging, PiecewiseLinearIncreasingConcaveFunction}
+
 struct PiecewiseLinearIncreasingConvexFunction <: PiecewiseLinearIncreasingFunction
     N::Int
     x_intervals::Vector{Float64}
@@ -313,8 +316,9 @@ value at the nearest end.
 
 It represents the resource functions of the labeling algorithm of Nafstad,
 Desaulniers & Stålhane (2025), such as the earliest departure time as a
-function of the state of charge. `shift`, `clamp_time_window_forward` and
-`charge_envelope_forward` are the steps of their forward recursion (5)-(9).
+function of the state of charge. `shift_along_arc`,
+`clamp_time_window_forward` and `compute_charging_envelope_forward` are the
+steps of their forward recursion (5)-(9).
 """
 struct PiecewiseLinearFunction
     xs::Vector{Float64}
@@ -329,7 +333,9 @@ end
 function (f::PiecewiseLinearFunction)(x::Real)
     x = clamp(x, f.xs[1], f.xs[end])
     i = searchsortedlast(f.xs, x)
-    i >= length(f.xs) && return f.ys[end]
+    if i >= length(f.xs)
+        return f.ys[end]
+    end
     return f.ys[i] + (f.ys[i+1] - f.ys[i]) * (x - f.xs[i]) / (f.xs[i+1] - f.xs[i])
 end
 
@@ -345,28 +351,39 @@ function PiecewiseLinearFunction(g::PiecewiseLinearIncreasingFunction, hi::Real)
     if hi > g.max_val + TIME_CHARGE_TOL
         error("Interval [0, $hi] exceeds the domain [0, $(g.max_val)] of the piecewise linear function.")
     end
-    xs = pwl_grid(0.0, Float64(hi), g.x_breakpoints)
+    xs = build_PWL_breakpoints(0.0, Float64(hi), g.x_breakpoints)
     return PiecewiseLinearFunction(xs, [g(min(x, g.max_val)) for x in xs])
 end
 
-PiecewiseLinearFunction(::LinearCharging, hi::Real) = PiecewiseLinearFunction([0.0, hi], [0.0, hi])
+PiecewiseLinearFunction(::LinearCharging, hi::Real) = PiecewiseLinearFunction(
+    [0.0, hi],
+    [0.0, hi],
+)
 
 "Sorted breakpoints in [lo, hi] from `lo`, `hi` and the given collections, without near-duplicates."
-function pwl_grid(lo::Float64, hi::Float64, collections...)
+function build_PWL_breakpoints(
+    lo::Float64,
+    hi::Float64,
+    collections::AbstractVector{<:Real}...,
+)
     pts = Float64[lo, hi]
     for c in collections, x in c
-        lo < x < hi && push!(pts, x)
+        if lo < x < hi
+            push!(pts, x)
+        end
     end
     sort!(pts)
     grid = Float64[pts[1]]
     for x in pts[2:end]
-        x - grid[end] > 1e-9 && push!(grid, x)
+        if x - grid[end] > 1e-9
+            push!(grid, x)
+        end
     end
     return grid
 end
 
 "Points of `xs` plus the points where the linear interpolation of `ys` crosses `level`."
-function pwl_add_crossings(xs::Vector{Float64}, ys::Vector{Float64}, level::Float64)
+function add_PWL_level_crossings(xs::Vector{Float64}, ys::Vector{Float64}, level::Float64)
     new_xs = Float64[xs[1]]
     new_ys = Float64[ys[1]]
     for i in 1:length(xs)-1
@@ -382,17 +399,19 @@ function pwl_add_crossings(xs::Vector{Float64}, ys::Vector{Float64}, level::Floa
 end
 
 """
-    shift(f, q, t)
+    shift_along_arc(f, q, t)
 
 Travel along an arc that uses energy `q` and time `t`, for `f` defined on
 `[0, y_max]`: y ↦ f(y + q) + t on `[0, y_max - q]`. Returns `nothing` if
 `y_max < q` (no state of charge suffices).
 """
-function shift(f::PiecewiseLinearFunction, q::Real, t::Real)
+function shift_along_arc(f::PiecewiseLinearFunction, q::Real, t::Real)
     y_max = f.xs[end] - q
-    y_max < - TIME_CHARGE_TOL && return nothing
+    if y_max < - TIME_CHARGE_TOL
+        return nothing
+    end
     y_max = max(y_max, 0.0)
-    xs = pwl_grid(0.0, y_max, f.xs .- q)
+    xs = build_PWL_breakpoints(0.0, y_max, f.xs .- q)
     return PiecewiseLinearFunction(xs, [f(x + q) + t for x in xs])
 end
 
@@ -403,23 +422,29 @@ Arrival in the time window `[α, β]`, for a nondecreasing `f`: max(α, f),
 restricted to where f ≤ β. Returns `nothing` if f > β everywhere.
 """
 function clamp_time_window_forward(f::PiecewiseLinearFunction, α::Real, β::Real)
-    f.ys[1] > β + TIME_CHARGE_TOL && return nothing
-    (xs, ys) = pwl_add_crossings(f.xs, f.ys, Float64(α))
-    (xs, ys) = pwl_add_crossings(xs, ys, Float64(β))
+    if f.ys[1] > β + TIME_CHARGE_TOL
+        return nothing
+    end
+    (xs, ys) = add_PWL_level_crossings(f.xs, f.ys, Float64(α))
+    (xs, ys) = add_PWL_level_crossings(xs, ys, Float64(β))
     # f is nondecreasing: keep the prefix where it is at most β
     n = something(findfirst(>(β + TIME_CHARGE_TOL), ys), length(ys) + 1) - 1
     return PiecewiseLinearFunction(xs[1:n], max.(Float64(α), ys[1:n]))
 end
 
 """
-    charge_envelope_forward(f, G, B)
+    compute_charging_envelope_forward(f, G, B)
 
 Charging (or not) at a station, for `f` defined on `[0, y_max]` and `G` the
 time needed to charge from empty: y ↦ G(y) + min over y0 ≤ min(y, y_max) of
 (f(y0) - G(y0)), on `[0, B]`. With y0 = y (no charging) it is at most f.
 """
-function charge_envelope_forward(f::PiecewiseLinearFunction, G::PiecewiseLinearFunction, B::Real)
-    xs = pwl_grid(0.0, f.xs[end], f.xs, G.xs)
+function compute_charging_envelope_forward(
+    f::PiecewiseLinearFunction,
+    G::PiecewiseLinearFunction,
+    B::Real,
+)
+    xs = build_PWL_breakpoints(0.0, f.xs[end], f.xs, G.xs)
     φ = [f(x) - G(x) for x in xs]
     # running minimum of φ, exact between breakpoints
     m_xs = Float64[xs[1]]
@@ -438,7 +463,7 @@ function charge_envelope_forward(f::PiecewiseLinearFunction, G::PiecewiseLinearF
         push!(m_ys, M)
     end
     m = PiecewiseLinearFunction(m_xs, m_ys)    # constant beyond y_max, since evaluation clamps
-    grid = pwl_grid(0.0, Float64(B), m.xs, G.xs)
+    grid = build_PWL_breakpoints(0.0, Float64(B), m.xs, G.xs)
     return PiecewiseLinearFunction(grid, [G(y) + m(y) for y in grid])
 end
 
@@ -456,17 +481,20 @@ from a to b takes G(b) - G(a) in the route and G̃(B - a) - G̃(B - b), the same
 in the reversed route. So a route is feasible under G exactly when the
 reversed route is feasible under G̃ in the reversed instance (`reverse_data`),
 and backward labeling is forward labeling there. G̃ is concave when G is
-convex; `charge_envelope_forward` needs neither.
+convex; `compute_charging_envelope_forward` needs neither.
 """
 function reflect_charging_time(G::PiecewiseLinearFunction, B::Real)
-    @assert G.xs[1] == 0 && G.xs[end] ≥ B - TIME_CHARGE_TOL
-    xs = pwl_grid(0.0, Float64(B), B .- G.xs)
+    @assert (
+        G.xs[1] == 0
+        && G.xs[end] ≥ B - TIME_CHARGE_TOL
+    )
+    xs = build_PWL_breakpoints(0.0, Float64(B), B .- G.xs)
     G_B = G(B)
     return PiecewiseLinearFunction(xs, [G_B - G(B - y) for y in xs])
 end
 
 """
-    pwl_dominates(f1, f2)
+    check_PWL_dominates(f1, f2)
 
 Whether f1(y) ≤ f2(y) wherever `f2` is defined, for functions of the state of
 charge defined on intervals [0, y_max]: the domain of `f2` lies in that of
@@ -474,7 +502,7 @@ charge defined on intervals [0, y_max]: the domain of `f2` lies in that of
 both are linear. Condition (25) of Nafstad et al. (2025), with the tolerance
 TIME_CHARGE_TOL.
 """
-function pwl_dominates(f1::PiecewiseLinearFunction, f2::PiecewiseLinearFunction)
+function check_PWL_dominates(f1::PiecewiseLinearFunction, f2::PiecewiseLinearFunction)
     y_max = f2.xs[end]
     if f1.xs[end] < y_max - TIME_CHARGE_TOL
         return false
@@ -496,7 +524,7 @@ function pwl_dominates(f1::PiecewiseLinearFunction, f2::PiecewiseLinearFunction)
 end
 
 """
-    min_join_time(f, f_rev, q, t, B)
+    compute_min_join_time(f, f_rev, q, t, B)
 
 Joining, along an arc (i, j) with energy `q` and travel time `t`, a forward
 label at i (earliest departure `f(y)` from i with state of charge y) and a
@@ -512,31 +540,32 @@ TIME_CHARGE_TOL); `Inf` if no arrival charge is in both domains. The function
 is linear between the breakpoints of both labels, so it is minimized at one
 of them.
 """
-function min_join_time(
+function compute_min_join_time(
     f::PiecewiseLinearFunction,
     f_rev::PiecewiseLinearFunction,
     q::Real,
     t::Real,
     B::Real,
 )
+    compute_join_gap(y::Real) = f(y + q) + t + f_rev(B - y)
+
     lo = max(0.0, B - f_rev.xs[end])
     hi = f.xs[end] - q
     if lo > hi + TIME_CHARGE_TOL
         return Inf
     end
     hi = max(hi, lo)
-    gap(y) = f(y + q) + t + f_rev(B - y)
-    best = min(gap(lo), gap(hi))
+    best = min(compute_join_gap(lo), compute_join_gap(hi))
     for x in f.xs
         y = x - q
         if lo < y < hi
-            best = min(best, gap(y))
+            best = min(best, compute_join_gap(y))
         end
     end
     for x in f_rev.xs
         y = B - x
         if lo < y < hi
-            best = min(best, gap(y))
+            best = min(best, compute_join_gap(y))
         end
     end
     return best

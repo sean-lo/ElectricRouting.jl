@@ -3,8 +3,9 @@
 
 using Test
 using ElectricRouting
-using ElectricRouting: shift, clamp_time_window_forward, charge_envelope_forward,
-    reflect_charging_time, pwl_dominates, min_join_time, reverse_data
+using ElectricRouting: shift_along_arc, clamp_time_window_forward,
+    compute_charging_envelope_forward, reflect_charging_time, check_PWL_dominates,
+    compute_min_join_time, reverse_data
 
 const DATA_DIR = joinpath(@__DIR__, "..", "data", "evrptw_multidepot")
 
@@ -12,12 +13,12 @@ const DATA_DIR = joinpath(@__DIR__, "..", "data", "evrptw_multidepot")
 function route_feasible(nodes, data, G)
     f = PiecewiseLinearFunction([0.0, data.B], fill(Float64(data.α[nodes[1]]), 2))
     for (i, j) in zip(nodes[1:end-1], nodes[2:end])
-        f = shift(f, data.q[i, j], data.t[i, j])
+        f = shift_along_arc(f, data.q[i, j], data.t[i, j])
         isnothing(f) && return false
         f = clamp_time_window_forward(f, data.α[j], data.β[j])
         isnothing(f) && return false
         if j in data.N_charging
-            f = clamp_time_window_forward(charge_envelope_forward(f, G, data.B), data.α[j], data.β[j])
+            f = clamp_time_window_forward(compute_charging_envelope_forward(f, G, data.B), data.α[j], data.β[j])
             isnothing(f) && return false
         end
     end
@@ -116,10 +117,10 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         @test L(3) == 3 && L.xs[end] == 7
 
         # travel: y ↦ h(y + 2) + 10 on [0, 3]
-        s = shift(h, 2, 10)
+        s = shift_along_arc(h, 2, 10)
         @test s.xs[end] == 3
         @test s(0) == 11 && s(1.5) == 12.5 && s(3) == 14
-        @test isnothing(shift(h, 6, 0))
+        @test isnothing(shift_along_arc(h, 6, 0))
 
         # time window [3, 8] on y ↦ y: max(3, y) on [0, 8]
         c = clamp_time_window_forward(PiecewiseLinearFunction([0, 10], [0, 10]), 3, 8)
@@ -129,7 +130,7 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
 
         # charging, linear: depart at time 5 with any charge up to 4,
         # then y ↦ y + 5 - min(y, 4) on [0, 10]
-        e = charge_envelope_forward(PiecewiseLinearFunction([0, 4], [5, 5]),
+        e = compute_charging_envelope_forward(PiecewiseLinearFunction([0, 4], [5, 5]),
             PiecewiseLinearFunction(LinearCharging(), 10), 10)
         @test e.xs[end] == 10
         @test e(2) ≈ 5 && e(4) ≈ 5 && e(7) ≈ 8 && e(10) ≈ 11
@@ -137,7 +138,7 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         # charging from empty at time 0 with the Montoya function
         B = 4000
         G = PiecewiseLinearFunction(invert(montoya_charging_function(B)), B)
-        e = charge_envelope_forward(PiecewiseLinearFunction([0], [0]), G, B)
+        e = compute_charging_envelope_forward(PiecewiseLinearFunction([0], [0]), G, B)
         @test e(0.84B) ≈ 0.6B && e(0.96B) ≈ 0.8B && e(B) ≈ B
     end
 
@@ -145,26 +146,26 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         # f1 ≤ f2 on [0, 3] and f1 is defined on [0, 4]
         f1 = PiecewiseLinearFunction([0, 4], [1, 3])
         f2 = PiecewiseLinearFunction([0, 3], [2, 3])
-        @test pwl_dominates(f1, f2)
-        @test !pwl_dominates(f2, f1)                  # smaller domain
-        @test pwl_dominates(f1, f1)
+        @test check_PWL_dominates(f1, f2)
+        @test !check_PWL_dominates(f2, f1)                  # smaller domain
+        @test check_PWL_dominates(f1, f1)
         # crossing functions: neither dominates
         f3 = PiecewiseLinearFunction([0, 4], [0, 5])
         f4 = PiecewiseLinearFunction([0, 2, 4], [2, 2, 3])
-        @test !pwl_dominates(f3, f4) && !pwl_dominates(f4, f3)
+        @test !check_PWL_dominates(f3, f4) && !check_PWL_dominates(f4, f3)
         # a breakpoint of f1 alone decides
-        @test !pwl_dominates(PiecewiseLinearFunction([0, 1, 4], [1, 2.6, 3]), f2)
+        @test !check_PWL_dominates(PiecewiseLinearFunction([0, 1, 4], [1, 2.6, 3]), f2)
 
         # B = 10, f(y) = y, f_rev(ỹ) = -20 + 2ỹ, q = 2, t = 1:
         # gap(y) = (y + 2) + 1 + (-20 + 2(10 - y)) = 3 - y on y ∈ [0, 8]
         f = PiecewiseLinearFunction([0, 10], [0, 10])
         f_rev = PiecewiseLinearFunction([0, 10], [-20, 0])
-        @test min_join_time(f, f_rev, 2, 1, 10) ≈ -5
+        @test compute_min_join_time(f, f_rev, 2, 1, 10) ≈ -5
         # f_rev defined on [0, 4] only: y ≥ 6
-        @test min_join_time(f, PiecewiseLinearFunction([0, 4], [-20, -12]), 2, 1, 10) ≈ -5
+        @test compute_min_join_time(f, PiecewiseLinearFunction([0, 4], [-20, -12]), 2, 1, 10) ≈ -5
         # no common arrival charge
-        @test min_join_time(PiecewiseLinearFunction([0, 1], [0, 1]), f_rev, 2, 1, 10) == Inf
-        @test min_join_time(f, PiecewiseLinearFunction([0, 1], [-20, -18]), 2, 1, 10) == Inf
+        @test compute_min_join_time(PiecewiseLinearFunction([0, 1], [0, 1]), f_rev, 2, 1, 10) == Inf
+        @test compute_min_join_time(f, PiecewiseLinearFunction([0, 1], [-20, -18]), 2, 1, 10) == Inf
     end
 
     @testset "reflected charging time" begin
