@@ -50,12 +50,16 @@ function read_evrptw_instance(
     sep = findfirst((x::String) -> occursin(r"^\s*$", x), instance_lines)
     table_str = join(instance_lines[1:sep-1], "\n")
     df = CSV.read(
-        IOBuffer(table_str), 
-        DataFrame, 
-        header=["StringID", "Type", "x", "y", "demand", "ReadyTime", "DueDate", "ServiceTime"],
-        skipto=2,
-        delim=' ', 
-        ignorerepeated=true,
+        IOBuffer(table_str),
+        DataFrame,
+        header = [
+            "StringID", "Type",
+            "x", "y",
+            "demand", "ReadyTime", "DueDate", "ServiceTime",
+        ],
+        skipto = 2,
+        delim = ' ',
+        ignorerepeated = true,
     )
     
     (
