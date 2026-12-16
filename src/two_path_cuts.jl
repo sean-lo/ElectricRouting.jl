@@ -87,17 +87,18 @@ function single_route_feasible(
     settings::ProblemSettings,
     τ::Matrix{Float64},
 )
+    window(j::Int) = (
+        settings.use_time_windows
+        ? (data.α[j], min(data.β[j], data.T))
+        : (0, data.T)
+    )
+
     if (
         settings.use_load
         && sum(data.d[K]) > data.C
     )
         return false
     end
-    window(j) = (
-        settings.use_time_windows
-        ? (data.α[j], min(data.β[j], data.T))
-        : (0, data.T)
-    )
     depots = start_depots(data)
 
     # earliest[S + 1, k]: the subset S (as bits) has been served, the last
@@ -181,7 +182,7 @@ function separate_two_path_cuts(
     ;
     max_set_size::Int = 10,
     max_cuts::Int = 20,
-    existing = Set{Vector{Int}}(),
+    existing::AbstractSet{Vector{Int}} = Set{Vector{Int}}(),
     printlist::Vector{String} = String[],
     verbose::Bool = false,
 )
@@ -240,7 +241,10 @@ function separate_two_path_cuts(
         push!(cuts, (violation, W))
     end
     # Most violated first; ties to smaller sets, then deterministically
-    sort!(cuts, by = ((violation, W),) -> (-violation, length(W), W))
+    sort!(
+        cuts,
+        by = ((violation, W)::Tuple{Float64, Vector{Int}}) -> (-violation, length(W), W),
+    )
     add_message!(printlist, "Found 2-path cuts:\t\t$(length(cuts))\n", verbose)
     cuts = cuts[1:min(max_cuts, length(cuts))]
     add_message!(printlist, "Selected 2-path cuts:\t\t$(length(cuts))\n", verbose)
