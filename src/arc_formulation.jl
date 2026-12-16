@@ -4,7 +4,7 @@ using Gurobi
 using Accessors
 using Graphs
 
-function arc_formulation_preprocessing!(
+function preprocess_graph_for_arc_formulation(
     data::EVRPData,
     graph::EVRPGraph,
 )
@@ -26,7 +26,7 @@ function arc_formulation_preprocessing!(
     return data, graph
 end
 
-function arc_formulation(
+function solve_arc_formulation(
     data::EVRPData,
     graph::EVRPGraph,
     n_vehicles::Int,

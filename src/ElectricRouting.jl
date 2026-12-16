@@ -57,6 +57,6 @@ export branch_and_price, BPResult
 export check_path_feasibility, check_paths_feasibility, check_solution_feasibility
 
 # Arc formulation baseline
-export arc_formulation, arc_formulation_preprocessing!
+export solve_arc_formulation, preprocess_graph_for_arc_formulation
 
 end # module
