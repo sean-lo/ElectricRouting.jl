@@ -237,7 +237,10 @@ function compute_charging_duration(
         return zero(charge_lower)
     end
     if charge_upper > g.inv_max_val + TIME_CHARGE_TOL
-        error("Input $charge_upper exceeds maximum value $(g.inv_max_val) of piecewise linear function.")
+        error(
+            "Input $charge_upper exceeds maximum value $(g.inv_max_val) "
+            * "of piecewise linear function."
+        )
     end
     # Absorb rounding error above the maximum value
     charge_upper = min(charge_upper, g.inv_max_val)
@@ -349,7 +352,10 @@ to each state of charge in `[0, B]`.
 """
 function PiecewiseLinearFunction(g::PiecewiseLinearIncreasingFunction, hi::Real)
     if hi > g.max_val + TIME_CHARGE_TOL
-        error("Interval [0, $hi] exceeds the domain [0, $(g.max_val)] of the piecewise linear function.")
+        error(
+            "Interval [0, $hi] exceeds the domain [0, $(g.max_val)] "
+            * "of the piecewise linear function."
+        )
     end
     xs = build_PWL_breakpoints(0.0, Float64(hi), g.x_breakpoints)
     return PiecewiseLinearFunction(xs, [g(min(x, g.max_val)) for x in xs])
