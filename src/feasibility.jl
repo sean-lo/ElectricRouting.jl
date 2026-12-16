@@ -41,7 +41,10 @@ function check_path_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
-    charging_function = LinearCharging(),
+    charging_function::Union{
+        LinearCharging,
+        PiecewiseLinearIncreasingConcaveFunction,
+    } = LinearCharging(),
 )
     # Artificial paths are infeasible by construction; nothing to check.
     if p.artificial
@@ -59,7 +62,10 @@ function check_path_feasibility(
         end
     end
     for (i, j) in p.arcs
-        if i == j && !(i in data.N_depots)
+        if (
+            i == j
+            && !(i in data.N_depots)
+        )
             return (false, "self-loop at non-depot node $i")
         end
     end
@@ -128,7 +134,10 @@ function check_paths_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
-    charging_function = LinearCharging(),
+    charging_function::Union{
+        LinearCharging,
+        PiecewiseLinearIncreasingConcaveFunction,
+    } = LinearCharging(),
 ) where {T}
     failures = Tuple{T, Int, String}[]
     for (key, paths) in pairs(some_paths)
@@ -167,7 +176,10 @@ function check_solution_feasibility(
     ;
     use_load::Bool = true,
     use_time_windows::Bool = true,
-    charging_function = LinearCharging(),
+    charging_function::Union{
+        LinearCharging,
+        PiecewiseLinearIncreasingConcaveFunction,
+    } = LinearCharging(),
     atol::Float64 = 1e-6,
 )
     errors = String[]
