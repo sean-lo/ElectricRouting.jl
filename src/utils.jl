@@ -973,7 +973,7 @@ function generate_locations(
     end
     
     if charging_pattern == "circular"
-        charging_coords = compute_circle_coords(n_depots, xmin, xmax, ymin, ymax)
+        charging_coords = compute_circle_coords(n_charging, xmin, xmax, ymin, ymax)
     elseif charging_pattern == "grid"
         (a, b) = get_rectangle_dimensions(n_charging)
         charging_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
@@ -985,7 +985,7 @@ function generate_locations(
         charging_coords = hcat(setdiff(eachcol(charging_coords), corner_coords)...)
     elseif charging_pattern == "circular_packing"
         charging_coords = read_circle_packing_coords(
-            n_depots,
+            n_charging,
             xmin, xmax, ymin, ymax,
             data_dir = data_dir,
         )
