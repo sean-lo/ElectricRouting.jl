@@ -2,8 +2,8 @@ using CSV
 using DataFrames
 using Accessors
 
-function transform_floats(
-    x,
+function scale_and_round_to_int(
+    x::Real,
     pr::Float64 = 100.0,
     eps::Float64 = 1e-9,
 )
@@ -37,14 +37,17 @@ function read_evrptw_instance(
     separate_source_sink::Bool = false,
     data_dir::String = "data/evrptw",
 )
-    if !multidepot && isnothing(n_vehicles)
+    if (
+        !multidepot
+        && isnothing(n_vehicles)
+    )
         error("n_vehicles is required for a single-depot instance")
     end
 
     # Read instance
     instance_fp = joinpath(data_dir, "Instances/", instance_name * ".txt")
     instance_lines = readlines(instance_fp)
-    sep = findfirst(x -> occursin(r"^\s*$", x), instance_lines)
+    sep = findfirst((x::String) -> occursin(r"^\s*$", x), instance_lines)
     table_str = join(instance_lines[1:sep-1], "\n")
     df = CSV.read(
         IOBuffer(table_str), 
@@ -67,13 +70,13 @@ function read_evrptw_instance(
     C = Int(round(C))
 
     # Scaled battery capacity
-    B = transform_floats(B_ * scale_charge_capacity * inverse_refueling_rate)
+    B = scale_and_round_to_int(B_ * scale_charge_capacity * inverse_refueling_rate)
 
     # DataFrames for depots, customers, charging stations
     Random.seed!(0)
-    depots_df = filter(r -> r.Type == "d", df)
-    customers_df = filter(r -> r.Type == "c", df)
-    charging_df = filter(r -> r.Type == "f", df)
+    depots_df = filter((r::DataFrameRow) -> r.Type == "d", df)
+    customers_df = filter((r::DataFrameRow) -> r.Type == "c", df)
+    charging_df = filter((r::DataFrameRow) -> r.Type == "f", df)
 
     if n_customers > 0
         customers_df = customers_df[1:n_customers, :]
@@ -132,14 +135,20 @@ function read_evrptw_instance(
     # Starting and ending locations of vehicles. In a multidepot instance the
     # file gives them; they are rescaled to n_vehicles, if given, at the end.
     if multidepot
-        sep_start = findlast(x -> occursin(r"^Vehicle start locations", x), instance_lines)
+        sep_start = findlast(
+            (x::String) -> occursin(r"^Vehicle start locations", x),
+            instance_lines,
+        )
         v_start = Dict{Int, Int}()
         for i in 1:n_depots
             m = match(r"^D(\d+):\s+(\d+)", instance_lines[sep_start + i])
             depot = parse(Int, m[1]) + n_customers
             v_start[depot] = parse(Int, m[2])
         end
-        sep_end = findlast(x -> occursin(r"^Vehicle end locations", x), instance_lines)
+        sep_end = findlast(
+            (x::String) -> occursin(r"^Vehicle end locations", x),
+            instance_lines,
+        )
         v_end = Dict{Int, Int}()
         for i in 1:n_depots
             m = match(r"^D(\d+):\s+(\d+)", instance_lines[sep_end + i])
@@ -154,17 +163,17 @@ function read_evrptw_instance(
     n_vehicles_read = sum(values(v_start))
 
     # Travel cost
-    c = transform_floats.(distances)
+    c = scale_and_round_to_int.(distances)
     # (Scaled) travel time
 
     travel_times = copy(distances)
     for i in 1:n_customers
         travel_times[i, :] .+= customers_df[i, "ServiceTime"]
     end
-    t = transform_floats.(travel_times)
+    t = scale_and_round_to_int.(travel_times)
 
     # Battery consumption
-    q = transform_floats.(distances * inverse_refueling_rate)
+    q = scale_and_round_to_int.(distances * inverse_refueling_rate)
 
     # Demand
     if separate_source_sink
@@ -181,14 +190,14 @@ function read_evrptw_instance(
             depots_df[!, :ReadyTime],
             charging_df[!, :ReadyTime],
         )
-        α = transform_floats.(α * scale_time_horizon)
+        α = scale_and_round_to_int.(α * scale_time_horizon)
         β = vcat(
             customers_df[!, :DueDate],
             depots_df[!, :DueDate],
             depots_df[!, :DueDate],
             charging_df[!, :DueDate],
         )
-        β = transform_floats.(β * scale_time_horizon)
+        β = scale_and_round_to_int.(β * scale_time_horizon)
         T = Int(round(maximum(β)))
     else
         d = vcat(
@@ -202,13 +211,13 @@ function read_evrptw_instance(
             depots_df[!, :ReadyTime],
             charging_df[!, :ReadyTime],
         )
-        α = transform_floats.(α * scale_time_horizon)
+        α = scale_and_round_to_int.(α * scale_time_horizon)
         β = vcat(
             customers_df[!, :DueDate],
             depots_df[!, :DueDate],
             charging_df[!, :DueDate],
         )
-        β = transform_floats.(β * scale_time_horizon)
+        β = scale_and_round_to_int.(β * scale_time_horizon)
         T = Int(round(maximum(β)))
     end
 

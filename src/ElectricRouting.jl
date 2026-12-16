@@ -44,7 +44,7 @@ export generate_instance, generate_graph_from_data, prune_graph,
     compute_ngroute_neighborhoods, write_instance_evrptw_format, plot_instance,
     set_vehicles, set_n_vehicles
 export read_evrptw_instance, stretch_time_windows!, remove_time_windows!,
-    duplicate_time_horizon!, transform_floats
+    duplicate_time_horizon!, scale_and_round_to_int
 
 # Column generation (path formulation)
 export path_formulation_column_generation_with_adaptive_ngroute_SR3_cuts,
