@@ -279,7 +279,10 @@ function select_branching_decisions(
                 [(:routes_to_depot, arcs_into_depot(d, data)) for d in data.N_depots],
             )
         elseif level == :station_visits
-            return [(:station_visits, arcs_into_charging_station(s, data)) for s in data.N_charging]
+            return [
+                (:station_visits, arcs_into_charging_station(s, data))
+                for s in data.N_charging
+            ]
         end
         return [(:arc_flow, Set([a])) for a in sort(collect(keys(flows))) if a[1] != a[2]]
     end
@@ -562,11 +565,19 @@ function print_branch_and_price_run_details(
     println("Problem")
     line("use load?", settings.use_load)
     line("use time windows?", settings.use_time_windows)
-    line("charging", settings.charging_function isa LinearCharging ? "linear" : "nonlinear (piecewise linear concave)")
+    line("charging", (
+        settings.charging_function isa LinearCharging
+        ? "linear"
+        : "nonlinear (piecewise linear concave)"
+    ))
     println("Pricing")
     line("method", nameof(typeof(options.pricing_method)))
     line("exploration", nameof(typeof(options.pricing_exploration_method)))
-    line("pruned graph", options.use_pruned_graph ? "outdegrees $(options.prune_graph_outdegree_sequence)" : "no")
+    line("pruned graph", (
+        options.use_pruned_graph
+        ? "outdegrees $(options.prune_graph_outdegree_sequence)"
+        : "no"
+    ))
     line("ng-route neighborhood size", "$(customer_ngroute_neighborhood_size(data, options)) (customers), $(options.ngroute_neighborhood_charging_size) (charging), adaptive")
     if options.use_two_path_cuts
         line("2-path cuts per round", "at most $(options.max_two_path_cuts), on sets of at most $(options.max_two_path_set_size) vertices")
@@ -583,9 +594,17 @@ function print_branch_and_price_run_details(
     println("Branch-and-price")
     line("node selection", "best bound, ties to the deepest")
     line("branching", describe_branching_levels(bp_options.branching_levels, data))
-    line("root decisions", isempty(root_decisions) ? "none" : join(string.(root_decisions), ", "))
+    line("root decisions", (
+        isempty(root_decisions)
+        ? "none"
+        : join(string.(root_decisions), ", ")
+    ))
     line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
-    line("time limit", isfinite(bp_options.time_limit) ? "$(bp_options.time_limit) s" : "none")
+    line("time limit", (
+        isfinite(bp_options.time_limit)
+        ? "$(bp_options.time_limit) s"
+        : "none"
+    ))
     println()
 end
 
@@ -645,9 +664,10 @@ end
 
 "Short name of a column generation phase of `solve_node!`, for the Status column."
 column_generation_phase_label(phase::Symbol) = (
-    phase == :ngroute ? "ng" :
-    phase == :two_path ? "2P" :
-    phase == :SR3 ? "SR3" : "start"
+    phase == :ngroute ? "ng"
+    : phase == :two_path ? "2P"
+    : phase == :SR3 ? "SR3"
+    : "start"
 )
 
 "Clear the status line of the branch-and-price log."
@@ -844,9 +864,10 @@ function branch_and_price(
         end
         # What started the phase, for the Branch column
         note = (
-            phase.phase == :ngroute ? "+$(phase.change) ng entries" :
-            phase.phase == :two_path ? "+$(phase.change) 2-path cuts" :
-            phase.phase == :SR3 ? "+$(phase.change) SR3 cuts" : ""
+            phase.phase == :ngroute ? "+$(phase.change) ng entries"
+            : phase.phase == :two_path ? "+$(phase.change) 2-path cuts"
+            : phase.phase == :SR3 ? "+$(phase.change) SR3 cuts"
+            : ""
         )
         println(format_log_row(
             node, column_generation_phase_label(phase.phase), phase, node_bounds..., time() - start_time,
@@ -886,7 +907,11 @@ function branch_and_price(
         verbose = verbose,
     )
     check_branching_levels(bp_options.branching_levels)
-    ng_neighborhoods = isnothing(ng_neighborhoods) ? compute_ngroute_neighborhoods(data, options) : copy(ng_neighborhoods)
+    ng_neighborhoods = (
+        isnothing(ng_neighborhoods)
+        ? compute_ngroute_neighborhoods(data, options)
+        : copy(ng_neighborhoods)
+    )
 
     initial_paths = generate_artificial_paths(data)
     add_empty_paths!(initial_paths, data)
@@ -948,18 +973,27 @@ function branch_and_price(
         result = solve_node!(
             rmp, data, g, settings, options, ng_neighborhoods,
             ;
-            max_SR3_rounds = node.depth == 0 ? bp_options.max_SR3_rounds_root : bp_options.max_SR3_rounds_node,
+            max_SR3_rounds = (
+                node.depth == 0
+                ? bp_options.max_SR3_rounds_root
+                : bp_options.max_SR3_rounds_node
+            ),
             SR3_tailing_off_tol = bp_options.SR3_tailing_off_tol,
             cutoff = objective_cutoff_for_improvement(upper_bound),
             time_limit = remaining_time(),
             on_phase = (
-                bp_options.verbose ≥ 3 ? ((phase::NamedTuple) -> print_phase_row(phase, node, node_bounds)) :
-                nothing
+                bp_options.verbose ≥ 3
+                ? ((phase::NamedTuple) -> print_phase_row(phase, node, node_bounds))
+                : nothing
             ),
             on_iteration = (
-                bp_options.verbose ≥ 4 ? ((it::NamedTuple) -> print_iteration_row(it, node, node_bounds)) :
-                live ? ((it::NamedTuple) -> show_status_line(it, node, node_bounds)) :
-                nothing
+                bp_options.verbose ≥ 4
+                ? ((it::NamedTuple) -> print_iteration_row(it, node, node_bounds))
+                : (
+                    live
+                    ? ((it::NamedTuple) -> show_status_line(it, node, node_bounds))
+                    : nothing
+                )
             ),
         )
         n_nodes += 1
@@ -1010,7 +1044,11 @@ function branch_and_price(
                 )
                     last_ip_heuristic_node = n_nodes
                     heuristic_start = time()
-                    cyclic = [id for id in active_column_ids(pool) if any(>(1), pool.columns[id].path.served)]
+                    cyclic = [
+                        id
+                        for id in active_column_ids(pool)
+                            if any(>(1), pool.columns[id].path.served)
+                    ]
                     z_values = solve_integer_master_excluding_columns!(
                         rmp, cyclic;
                         time_limit = remaining_time(),
@@ -1020,9 +1058,9 @@ function branch_and_price(
                         improved = update_incumbent!(z_values)
                     end
                     heuristic_note = (
-                        improved ?
-                        @sprintf("IP heuristic: %.2f (%.1f s)", upper_bound, time() - heuristic_start) :
-                        @sprintf("IP heuristic: no improvement (%.1f s)", time() - heuristic_start)
+                        improved
+                        ? @sprintf("IP heuristic: %.2f (%.1f s)", upper_bound, time() - heuristic_start)
+                        : @sprintf("IP heuristic: no improvement (%.1f s)", time() - heuristic_start)
                     )
                 end
                 if !node_can_be_pruned(result.objective, upper_bound)
