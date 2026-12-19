@@ -1416,8 +1416,16 @@ Outcome of `solve_node!`:
 - `objective`, `z` (values by column id) and `paths` (support, as
   `(value, path)`) of the last LP solved;
 - `elementary`: whether no path in `paths` visits a customer twice;
-- the number of column generation iterations, ng-route expansions, 2-path
-  cut rounds and SR3 rounds, and the time taken.
+- `n_CG_iterations`: the number of column generation iterations;
+- `n_ngroute_expansion_rounds` and `n_ngroute_entries`: the number of
+  ng-route expansions, and of ng-neighborhood entries they added;
+- `n_two_path_rounds` and `n_two_path_cuts`: the number of rounds of 2-path
+  cuts, and of cuts they added;
+- `n_SR3_rounds` and `n_SR3_cuts`: the same for SR3 cuts;
+- `subpath_labels_time` and `path_labels_time`: the time spent in the two
+  steps of pricing, generating subpath labels (0 for the path labeling
+  methods) and path labels;
+- `time_taken`.
 
 `objective`, `z`, `paths` and `elementary` are meaningful only if
 `status` is `:optimal` or `:infeasible`.
@@ -1429,9 +1437,14 @@ struct NodeResult
     paths::Vector{Tuple{Float64, Path}}
     elementary::Bool
     n_CG_iterations::Int
-    n_ngroute_expansions::Int
+    n_ngroute_expansion_rounds::Int
+    n_ngroute_entries::Int
     n_two_path_rounds::Int
+    n_two_path_cuts::Int
     n_SR3_rounds::Int
+    n_SR3_cuts::Int
+    subpath_labels_time::Float64
+    path_labels_time::Float64
     time_taken::Float64
 end
 
@@ -1479,7 +1492,7 @@ that converges, with a NamedTuple:
 - `change`: the ng-neighborhood entries added, or the cuts added (0 for
   `:start`);
 - `objective`: the LP value at the end of the run;
-- `n_CG_iterations`, `n_ngroute_expansions`, `n_two_path_rounds`,
+- `n_CG_iterations`, `n_ngroute_expansion_rounds`, `n_two_path_rounds`,
   `n_SR3_rounds`: the node's totals so far, as in `NodeResult`.
 
 If `on_iteration` is a function, it is called after each column generation
@@ -1512,7 +1525,11 @@ function solve_node!(
         return NodeResult(
             status, objective, z, paths,
             isempty(detect_cycles_in_path_solution([p for (_, p) in paths])),
-            n_CG_iterations, n_ngroute_expansions, n_two_path_rounds, n_SR3_rounds,
+            n_CG_iterations,
+            n_ngroute_expansion_rounds, n_ngroute_entries,
+            n_two_path_rounds, n_two_path_cuts,
+            n_SR3_rounds, n_SR3_cuts,
+            subpath_labels_time, path_labels_time,
             time() - start_time,
         )
     end
@@ -1532,9 +1549,14 @@ function solve_node!(
 
     start_time = time()
     n_CG_iterations = 0
-    n_ngroute_expansions = 0
+    n_ngroute_expansion_rounds = 0
+    n_ngroute_entries = 0
     n_two_path_rounds = 0
+    n_two_path_cuts = 0
     n_SR3_rounds = 0
+    n_SR3_cuts = 0
+    subpath_labels_time = 0.0
+    path_labels_time = 0.0
     objective_before_cuts = -Inf
     (phase, change) = (:start, 0)
 
@@ -1542,7 +1564,7 @@ function solve_node!(
         phase_info = (
             phase = phase,
             change = change,
-            n_ngroute_expansions = n_ngroute_expansions,
+            n_ngroute_expansion_rounds = n_ngroute_expansion_rounds,
             n_two_path_rounds = n_two_path_rounds,
             n_SR3_rounds = n_SR3_rounds,
         )
@@ -1564,6 +1586,8 @@ function solve_node!(
             ),
         )
         n_CG_iterations += CG_params["counter"]
+        subpath_labels_time += CG_params["sp_base_time_taken_total"]
+        path_labels_time += CG_params["sp_full_time_taken_total"]
         if (
             lp["errored"]
             || CG_params["cycled"]
@@ -1597,7 +1621,8 @@ function solve_node!(
                 data,
             )
             if found_cycles
-                n_ngroute_expansions += 1
+                n_ngroute_expansion_rounds += 1
+                n_ngroute_entries += entries_changed
                 (phase, change) = (:ngroute, entries_changed)
                 add_message!(
                     printlist,
@@ -1622,6 +1647,7 @@ function solve_node!(
             if !isempty(cuts)
                 add_two_path_cuts!(rmp, cuts)
                 n_two_path_rounds += 1
+                n_two_path_cuts += length(cuts)
                 (phase, change) = (:two_path, length(cuts))
                 continue
             end
@@ -1643,6 +1669,7 @@ function solve_node!(
         end
         add_SR3_constraints_to_master!(rmp, cuts)
         n_SR3_rounds += 1
+        n_SR3_cuts += length(cuts)
         (phase, change) = (:SR3, length(cuts))
         objective_before_cuts = objective
     end

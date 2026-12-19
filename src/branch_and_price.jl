@@ -530,10 +530,12 @@ Outcome of `branch_and_price`:
   `gap` between them;
 - `n_nodes` (nodes solved), `n_open` (nodes left), `time_taken`;
 - `ng_neighborhoods` at the end;
-- `node_log`: one entry per node solved; `improved_incumbent` says whether
-  the node lowered the upper bound, `ran_ip_heuristic` whether the IP
-  heuristic ran at the node, `ran_insertion_heuristic` whether the insertion
-  heuristic did, `ip_heuristic_cost` and `insertion_heuristic_cost` the cost
+- `node_log`: one entry per node solved, with the counts and times of its
+  `NodeResult` (`n_CG_iterations` to `path_labels_time`, and `time_taken`);
+  `improved_incumbent` says whether the node lowered the upper bound,
+  `ran_ip_heuristic` whether the IP heuristic ran at the node,
+  `ran_insertion_heuristic` whether the insertion heuristic did,
+  `ip_heuristic_cost` and `insertion_heuristic_cost` the cost
   of each heuristic's solution (`NaN` if it did not run or found none), and
   `ip_heuristic_time` and `insertion_heuristic_time` the time each took
   (`NaN` if it did not run).
@@ -568,38 +570,54 @@ format_gap_as_percentage(gap::Float64) = isfinite(gap) ? @sprintf("%.2f%%", 100 
 
 function Base.show(io::IO, ::MIME"text/plain", r::BPResult)
     println(io, "Branch-and-price: ", r.status)
-    @printf(io, "  %-15s %14.2f\n", "Upper bound", r.upper_bound)
-    @printf(io, "  %-15s %14.2f\n", "Lower bound", r.lower_bound)
-    @printf(io, "  %-15s %14s\n", "Gap", format_gap_as_percentage(r.gap))
+    @printf(io, "  %-20s %14.2f\n", "Upper bound", r.upper_bound)
+    @printf(io, "  %-20s %14.2f\n", "Lower bound", r.lower_bound)
+    @printf(io, "  %-20s %14s\n", "Gap", format_gap_as_percentage(r.gap))
     if (
         !isempty(r.node_log)
         && r.node_log[1].status == :optimal
     )
         root_LP = r.node_log[1].objective
         @printf(
-            io, "  %-15s %14.2f  (root gap %s)\n",
+            io, "  %-20s %14.2f  (root gap %s)\n",
             "Root LP", root_LP,
             format_gap_as_percentage(relative_gap(r.upper_bound, root_LP)),
         )
     end
-    @printf(io, "  %-15s %14d  (%d open)\n", "Nodes solved", r.n_nodes, r.n_open)
+    @printf(io, "  %-20s %14d  (%d open)\n", "Nodes solved", r.n_nodes, r.n_open)
     @printf(
-        io, "  %-15s %14d\n",
+        io, "  %-20s %14d\n",
         "CG iterations", sum((e.n_CG_iterations for e in r.node_log); init = 0),
     )
     @printf(
-        io, "  %-15s %14d\n",
-        "ng expansions", sum((e.n_ngroute_expansions for e in r.node_log); init = 0),
+        io, "  %-20s %14d  (%d entries)\n",
+        "ng expansions",
+        sum((e.n_ngroute_expansion_rounds for e in r.node_log); init = 0),
+        sum((e.n_ngroute_entries for e in r.node_log); init = 0),
     )
     @printf(
-        io, "  %-15s %14d\n",
-        "2-path rounds", sum((e.n_two_path_rounds for e in r.node_log); init = 0),
+        io, "  %-20s %14d  (%d cuts)\n",
+        "2-path rounds",
+        sum((e.n_two_path_rounds for e in r.node_log); init = 0),
+        sum((e.n_two_path_cuts for e in r.node_log); init = 0),
     )
     @printf(
-        io, "  %-15s %14d\n",
-        "SR3 rounds", sum((e.n_SR3_rounds for e in r.node_log); init = 0),
+        io, "  %-20s %14d  (%d cuts)\n",
+        "SR3 rounds",
+        sum((e.n_SR3_rounds for e in r.node_log); init = 0),
+        sum((e.n_SR3_cuts for e in r.node_log); init = 0),
     )
-    @printf(io, "  %-15s %14.2f\n", "Time (s)", r.time_taken)
+    @printf(
+        io, "  %-20s %14.2f\n",
+        "Subpath labels (s)",
+        sum((e.subpath_labels_time for e in r.node_log); init = 0.0),
+    )
+    @printf(
+        io, "  %-20s %14.2f\n",
+        "Path labels (s)",
+        sum((e.path_labels_time for e in r.node_log); init = 0.0),
+    )
+    @printf(io, "  %-20s %14.2f\n", "Time (s)", r.time_taken)
 end
 
 """
@@ -727,8 +745,9 @@ end
 
 A row of the branch-and-price log, under the header that `branch_and_price`
 prints. `progress` gives the LP and the CG it, ng, 2P and SR3 columns
-through its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions`,
-`n_two_path_rounds` and `n_SR3_rounds`: a `NodeResult`, or what
+through its fields `objective`, `n_CG_iterations`,
+`n_ngroute_expansion_rounds`, `n_two_path_rounds` and `n_SR3_rounds`: a
+`NodeResult`, or what
 `solve_node!` passes to `on_phase` and `on_iteration`. `markers` (at most 2
 characters: `H` for the IP heuristic, `I` for the insertion heuristic) start
 the row, `improved` puts a `*` after the upper bound; `note` goes under
@@ -782,7 +801,7 @@ function format_log_row(
         ip_heuristic_cost_text, ip_heuristic_time_text,
         insertion_heuristic_cost_text, insertion_heuristic_time_text,
         n_open,
-        progress.n_CG_iterations, progress.n_ngroute_expansions,
+        progress.n_CG_iterations, progress.n_ngroute_expansion_rounds,
         progress.n_two_path_rounds, progress.n_SR3_rounds,
         elapsed, note,
     )
@@ -1331,9 +1350,15 @@ function branch_and_price(
             id = node.id, parent_id = node.parent_id, depth = node.depth,
             status = result.status, objective = result.objective,
             n_CG_iterations = result.n_CG_iterations,
-            n_ngroute_expansions = result.n_ngroute_expansions,
+            n_ngroute_expansion_rounds = result.n_ngroute_expansion_rounds,
+            n_ngroute_entries = result.n_ngroute_entries,
             n_two_path_rounds = result.n_two_path_rounds,
-            n_SR3_rounds = result.n_SR3_rounds, time_taken = result.time_taken,
+            n_two_path_cuts = result.n_two_path_cuts,
+            n_SR3_rounds = result.n_SR3_rounds,
+            n_SR3_cuts = result.n_SR3_cuts,
+            subpath_labels_time = result.subpath_labels_time,
+            path_labels_time = result.path_labels_time,
+            time_taken = result.time_taken,
             upper_bound = upper_bound, lower_bound = lower_bound,
             n_open = length(open_nodes), branched_on = branched_on,
             improved_incumbent = (
