@@ -744,7 +744,10 @@ end
     PPathExtension
 
 Extension of path labels by a subpath to the next station or depot, for
-`run_label_setting!`. Successors are `(next_node, subpath)` pairs.
+`run_label_setting!`. Successors are `(next_node, subpath)` pairs. Labels
+whose earliest time `time_end_earliest` exceeds `time_threshold` are kept but
+not extended (the midpoint of bidirectional labeling; `Inf` for
+monodirectional labeling).
 """
 struct PPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     data::EVRPData
@@ -758,6 +761,7 @@ struct PPathExtension{S <: ProblemSettings, C <: CutFamily} <: LabelExtension
     }
     settings::S
     cuts::C
+    time_threshold::Float64
 end
 
 get_label_successors(ext::PPathExtension, node::Int, ::PPathLabel) = (
@@ -799,9 +803,12 @@ end
 function check_keep_extending(
     ext::PPathExtension,
     node::Int,
-    ::PPathLabel,
+    p::PPathLabel,
 )
-    return node in ext.data.N_charging
+    return (
+        node in ext.data.N_charging
+        && p.time_end_earliest ≤ ext.time_threshold
+    )
 end
 
 function generate_path_labels_from_node(
@@ -820,6 +827,7 @@ function generate_path_labels_from_node(
     ;
     pricing_exploration_method::ExplorationMethod = BestFirst(),
     time_limit::Float64 = Inf,
+    time_threshold::Float64 = Inf,
 )
 
     start_time = time()
@@ -842,7 +850,12 @@ function generate_path_labels_from_node(
     )
     push!(path_labels[starting_node], p)
     push_unexplored_label!(unexplored_states, p)
-    ext = PPathExtension(data, graph, subpath_labels, settings, cuts)
+    ext = PPathExtension(
+        data, graph,
+        subpath_labels,
+        settings, cuts,
+        time_threshold,
+    )
     timed_out = run_label_setting!(
         path_labels, unexplored_states, ext;
         start_time = start_time, time_limit = time_limit,
