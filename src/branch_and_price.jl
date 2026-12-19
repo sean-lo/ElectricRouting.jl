@@ -502,8 +502,9 @@ Options of `branch_and_price`:
   iteration rows have the columns of node rows (`format_log_row`), with the
   bounds, gap and open nodes as they were when the node started. A node row
   starts with `H` if the IP heuristic ran at the node and `I` if the
-  insertion heuristic did, and its Branch column then also gives each
-  heuristic's outcome and time.
+  insertion heuristic did; its IP heur and Ins heur columns give the cost of
+  each heuristic's solution (`-` if it found none) and its IP (s) and Ins (s)
+  columns the time it took.
 """
 Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
@@ -532,8 +533,10 @@ Outcome of `branch_and_price`:
 - `node_log`: one entry per node solved; `improved_incumbent` says whether
   the node lowered the upper bound, `ran_ip_heuristic` whether the IP
   heuristic ran at the node, `ran_insertion_heuristic` whether the insertion
-  heuristic did, and `insertion_heuristic_cost` the cost of its solution
-  (`NaN` if it did not run or found none).
+  heuristic did, `ip_heuristic_cost` and `insertion_heuristic_cost` the cost
+  of each heuristic's solution (`NaN` if it did not run or found none), and
+  `ip_heuristic_time` and `insertion_heuristic_time` the time each took
+  (`NaN` if it did not run).
 """
 struct BPResult
     status::Symbol
@@ -718,7 +721,9 @@ end
 
 """
     format_log_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed,
-        note; improved = false, markers = "")
+        note; improved = false, markers = "", ip_heuristic_cost = NaN,
+        ip_heuristic_time = NaN, insertion_heuristic_cost = NaN,
+        insertion_heuristic_time = NaN)
 
 A row of the branch-and-price log, under the header that `branch_and_price`
 prints. `progress` gives the LP and the CG it, ng, 2P and SR3 columns
@@ -727,7 +732,9 @@ through its fields `objective`, `n_CG_iterations`, `n_ngroute_expansions`,
 `solve_node!` passes to `on_phase` and `on_iteration`. `markers` (at most 2
 characters: `H` for the IP heuristic, `I` for the insertion heuristic) start
 the row, `improved` puts a `*` after the upper bound; `note` goes under
-Branch.
+Branch. The cost and time of each heuristic go under IP heur and IP (s), and
+Ins heur and Ins (s): blank if its time is `NaN` (it did not run), and the
+cost `-` if it is `NaN` (no solution found).
 """
 function format_log_row(
     node::BPNode,
@@ -741,12 +748,39 @@ function format_log_row(
     ;
     improved::Bool = false,
     markers::String = "",
+    ip_heuristic_cost::Float64 = NaN,
+    ip_heuristic_time::Float64 = NaN,
+    insertion_heuristic_cost::Float64 = NaN,
+    insertion_heuristic_time::Float64 = NaN,
 )
+    (ip_heuristic_cost_text, insertion_heuristic_cost_text) = (
+        (
+            isnan(heuristic_time)
+            ? ""
+            : isnan(heuristic_cost)
+            ? "-"
+            : @sprintf("%.2f", heuristic_cost)
+        )
+        for (heuristic_cost, heuristic_time) in (
+            (ip_heuristic_cost, ip_heuristic_time),
+            (insertion_heuristic_cost, insertion_heuristic_time),
+        )
+    )
+    (ip_heuristic_time_text, insertion_heuristic_time_text) = (
+        (
+            isnan(heuristic_time)
+            ? ""
+            : @sprintf("%.2f", heuristic_time)
+        )
+        for heuristic_time in (ip_heuristic_time, insertion_heuristic_time)
+    )
     return @sprintf(
-        "%2s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %6d %6d %4d %4d %4d %8.2f  %s",
+        "%2s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %12s %7s %12s %7s %6d %6d %4d %4d %4d %8.2f  %s",
         markers, node.id, node.parent_id, node.depth, status,
         progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
         format_gap_as_percentage(relative_gap(upper_bound, lower_bound)),
+        ip_heuristic_cost_text, ip_heuristic_time_text,
+        insertion_heuristic_cost_text, insertion_heuristic_time_text,
         n_open,
         progress.n_CG_iterations, progress.n_ngroute_expansions,
         progress.n_two_path_rounds, progress.n_SR3_rounds,
@@ -1068,9 +1102,10 @@ function branch_and_price(
             instance_name = instance_name,
             root_decisions = root_decisions,
         )
-        @printf("%2s %6s %6s %5s %10s %14s %14s   %14s %8s %6s %6s %4s %4s %4s %8s  %s\n",
+        @printf("%2s %6s %6s %5s %10s %14s %14s   %14s %8s %12s %7s %12s %7s %6s %6s %4s %4s %4s %8s  %s\n",
             "", "Node", "Parent", "Depth", "Status", 
             "LP", "Upper bound", "Lower bound", "Gap",
+            "IP heur", "IP (s)", "Ins heur", "Ins (s)",
             "Open", "CG it", "ng", "2P", "SR3", "Time (s)", "Branch")
     end
 
@@ -1098,8 +1133,8 @@ function branch_and_price(
                 break
             end
         end
-        insertion_note = ""  # outcome of the insertion heuristic, if it ran at this node
-        insertion_cost = NaN
+        insertion_cost = NaN  # cost of the insertion heuristic's solution, if it found one
+        insertion_time = NaN  # time the insertion heuristic took, if it ran at this node
         insertion_improved = false
         if (
             bp_options.use_insertion_heuristic
@@ -1116,9 +1151,8 @@ function branch_and_price(
                 seed = node.id,
                 time_limit = min(remaining_time(), bp_options.insertion_heuristic_time_limit),
             )
-            if isnothing(solution)
-                insertion_note = @sprintf("insertion: none (%.1f s)", time() - insertion_start)
-            else
+            insertion_time = time() - insertion_start
+            if !isnothing(solution)
                 (insertion_cost, insertion_paths) = solution
                 # Its routes become columns, unless the master has them with
                 # another charging schedule. They use only arcs of `g`, so
@@ -1137,10 +1171,6 @@ function branch_and_price(
                 if check_solution_fits_node(insertion_paths, rows, removed_arcs)
                     node_fitting_solution = insertion_paths
                 end
-                insertion_note = @sprintf(
-                    "insertion: %.2f (%.1f s)",
-                    insertion_cost, time() - insertion_start,
-                )
             end
         end
 
@@ -1182,7 +1212,8 @@ function branch_and_price(
         children = BPNode[]
         branched_on = ""
         improved = false
-        heuristic_note = ""  # outcome of the IP heuristic, if it ran at this node
+        ip_heuristic_cost = NaN  # cost of the IP heuristic's solution, if it found one
+        ip_heuristic_time = NaN  # time the IP heuristic took, if it ran at this node
         if result.status == :errored
             push!(open_nodes, node)
             status = :errored
@@ -1261,20 +1292,20 @@ function branch_and_price(
                         time_limit = remaining_time(),
                         cutoff = objective_cutoff_for_improvement(upper_bound),
                     )
-                    if !isnothing(z_values)
-                        improved = update_incumbent!(z_values)
-                    end
-                    heuristic_note = (
-                        improved
-                        ? @sprintf(
-                            "IP heuristic: %.2f (%.1f s)",
-                            upper_bound, time() - heuristic_start,
-                        )
-                        : @sprintf(
-                            "IP heuristic: no improvement (%.1f s)",
-                            time() - heuristic_start,
+                    ip_heuristic_time = time() - heuristic_start
+                    ip_heuristic_solution = (
+                        isnothing(z_values)
+                        ? nothing
+                        : get_integral_solution_from_column_values(
+                            z_values, rmp, data, settings,
                         )
                     )
+                    if !isnothing(ip_heuristic_solution)
+                        (ip_heuristic_cost, ip_heuristic_paths) = ip_heuristic_solution
+                        improved = update_incumbent_from_solution!(
+                            ip_heuristic_cost, ip_heuristic_paths,
+                        )
+                    end
                 end
                 if !node_can_be_pruned(result.objective, upper_bound)
                     cuts = Set(keys(rmp.SR3_constraints))
@@ -1309,9 +1340,12 @@ function branch_and_price(
                 improved
                 || insertion_improved
             ),
-            ran_ip_heuristic = !isempty(heuristic_note),
-            ran_insertion_heuristic = !isempty(insertion_note),
+            ran_ip_heuristic = !isnan(ip_heuristic_time),
+            ran_insertion_heuristic = !isnan(insertion_time),
+            ip_heuristic_cost = ip_heuristic_cost,
+            ip_heuristic_time = ip_heuristic_time,
             insertion_heuristic_cost = insertion_cost,
+            insertion_heuristic_time = insertion_time,
         ))
         if bp_options.verbose ≥ 1
             if live
@@ -1322,16 +1356,20 @@ function branch_and_price(
                 result.status, result,
                 upper_bound, lower_bound, length(open_nodes),
                 time() - start_time,
-                join(filter(!isempty, [branched_on, insertion_note, heuristic_note]), " | "),
+                branched_on,
                 ;
                 improved = (
                     improved
                     || insertion_improved
                 ),
                 markers = (
-                    (isempty(heuristic_note) ? "" : "H")
-                    * (isempty(insertion_note) ? "" : "I")
+                    (isnan(ip_heuristic_time) ? "" : "H")
+                    * (isnan(insertion_time) ? "" : "I")
                 ),
+                ip_heuristic_cost = ip_heuristic_cost,
+                ip_heuristic_time = ip_heuristic_time,
+                insertion_heuristic_cost = insertion_cost,
+                insertion_heuristic_time = insertion_time,
             ))
         end
         if status != :optimal
