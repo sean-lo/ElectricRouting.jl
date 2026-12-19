@@ -486,11 +486,10 @@ Options of `branch_and_price`:
 - `use_insertion_heuristic`: before column generation at a node that no
   known solution fits (see `check_solution_fits_node`), run the insertion
   heuristic (`run_insertion_heuristic`) on the node graph and the node's
-  arc-set rows, with `insertion_heuristic_n_starts` starts, noise
-  `insertion_heuristic_noise` and at most `insertion_heuristic_time_limit`
-  seconds. Its routes are added to the master, and its solution may become
-  the incumbent. The known solutions are the incumbent and the solution the
-  node inherits from its parent;
+  arc-set rows, with one deterministic start and at most
+  `insertion_heuristic_time_limit` seconds. Its routes are added to the
+  master, and its solution may become the incumbent. The known solutions
+  are the incumbent and the solution the node inherits from its parent;
 - `branching_levels`: the levels of `select_branching_decisions`, in order (see
   `BRANCHING_LEVELS`; must include `:arc_flow`);
 - `time_limit` (s);
@@ -512,8 +511,6 @@ Base.@kwdef struct BPOptions
     SR3_tailing_off_tol::Float64 = 1e-4
     ip_heuristic_every::Int = 1
     use_insertion_heuristic::Bool = true
-    insertion_heuristic_n_starts::Int = 10
-    insertion_heuristic_noise::Float64 = 0.2
     insertion_heuristic_time_limit::Float64 = 10.0
     branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS
     time_limit::Float64 = Inf
@@ -702,9 +699,7 @@ function print_branch_and_price_run_details(
     line("insertion heuristic", (
         bp_options.use_insertion_heuristic
         ? (
-            "at nodes that no known solution fits, "
-            * "$(bp_options.insertion_heuristic_n_starts) starts, "
-            * "noise $(bp_options.insertion_heuristic_noise), "
+            "at nodes that no known solution fits, 1 start, "
             * "at most $(bp_options.insertion_heuristic_time_limit) s"
         )
         : "no"
@@ -950,8 +945,6 @@ function branch_and_price(
     SR3_tailing_off_tol::Float64 = 1e-4,
     ip_heuristic_every::Int = 1,
     use_insertion_heuristic::Bool = true,
-    insertion_heuristic_n_starts::Int = 10,
-    insertion_heuristic_noise::Float64 = 0.2,
     insertion_heuristic_time_limit::Float64 = 10.0,
     branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS,
     time_limit::Float64 = Inf,
@@ -1068,8 +1061,6 @@ function branch_and_price(
         SR3_tailing_off_tol = SR3_tailing_off_tol,
         ip_heuristic_every = ip_heuristic_every,
         use_insertion_heuristic = use_insertion_heuristic,
-        insertion_heuristic_n_starts = insertion_heuristic_n_starts,
-        insertion_heuristic_noise = insertion_heuristic_noise,
         insertion_heuristic_time_limit = insertion_heuristic_time_limit,
         branching_levels = branching_levels,
         time_limit = time_limit,
@@ -1165,9 +1156,7 @@ function branch_and_price(
                 data, g, settings,
                 ;
                 rows = rows,
-                n_starts = bp_options.insertion_heuristic_n_starts,
-                noise = bp_options.insertion_heuristic_noise,
-                seed = node.id,
+                n_starts = 1,
                 time_limit = min(remaining_time(), bp_options.insertion_heuristic_time_limit),
             )
             insertion_time = time() - insertion_start
