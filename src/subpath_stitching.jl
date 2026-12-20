@@ -1129,3 +1129,95 @@ function solve_pricing_problem(
         compute_min_reduced_costs(path_labels),
     )
 end
+
+
+# Bidirectional partial-path labeling (method "subpath_bidirectional"):
+# subpaths are generated forward only, as above; partial paths are labeled
+# forward from the start depots and backward from the end depots, then joined
+# at a charging station. Linear charging only.
+
+"""
+    reverse_subpath_label(s::SubpathLabel, data, settings)
+
+The label of subpath `s` traversed backwards, in reversed time `T - τ`: the
+label that subpath labeling would give the reversed node sequence in the
+instance with arc `(j, i)` carrying the cost, time and charge of arc `(i, j)`,
+and time window `[T - β_i, T - α_i]` at each node `i`. Its earliest end time
+and latest start time are those of `s` reflected; the ng-route sets that `s`
+keeps forward (`ng_fset`) and backward (`ng_bset`) swap roles, and the visit
+parities of the cuts are unchanged.
+"""
+function reverse_subpath_label(
+    s::SubpathLabel,
+    data::EVRPData,
+    settings::ProblemSettings,
+)
+    if settings.use_time_windows
+        time_end_earliest = data.T - s.time_start_latest
+        time_start_latest = data.T - s.time_end_earliest
+        # min(time_start_latest, time_end_earliest - time_taken) of the reversed subpath
+        P = data.T - max(
+            s.time_end_earliest,
+            s.time_start_latest + s.time_taken,
+        )
+    else
+        # time_end_earliest = time_taken, time_start_latest = T and P = 0 both ways
+        time_end_earliest = s.time_end_earliest
+        time_start_latest = s.time_start_latest
+        P = s.P
+    end
+    return SubpathLabel(
+        cost = s.cost,
+        time_taken = s.time_taken,
+        time_end_earliest = time_end_earliest,
+        time_start_latest = time_start_latest,
+        P = P,
+        Q = s.Q,
+        charge_taken = s.charge_taken,
+        load = s.load,
+        nodes = reverse(s.nodes),
+        ng_fset = copy(s.ng_bset),
+        ng_bset = copy(s.ng_fset),
+        ng_residue = copy(s.ng_residue),
+        cut_flabels = copy(s.cut_flabels),
+        cut_blabels = copy(s.cut_blabels),
+    )
+end
+
+"""
+    reverse_all_subpath_labels(subpath_labels, data, settings)
+
+The subpaths of `subpath_labels[start_node][end_node]` traversed backwards
+(`reverse_subpath_label`), as `reversed[end_node][start_node]`, for every
+pair of depots and charging stations (empty where there is no subpath).
+"""
+function reverse_all_subpath_labels(
+    subpath_labels::Dict{
+        Int,
+        Dict{
+            Int,
+            Vector{SubpathLabel},
+        },
+    },
+    data::EVRPData,
+    settings::ProblemSettings,
+)
+    reversed_subpath_labels = Dict(
+        end_node => Dict(
+            starting_node => SubpathLabel[]
+            for starting_node in data.N_depots_charging
+        )
+        for end_node in data.N_depots_charging
+    )
+    for (starting_node, labels) in pairs(subpath_labels)
+        for end_node in data.N_depots_charging
+            for s in labels[end_node]
+                push!(
+                    reversed_subpath_labels[end_node][starting_node],
+                    reverse_subpath_label(s, data, settings),
+                )
+            end
+        end
+    end
+    return reversed_subpath_labels
+end
