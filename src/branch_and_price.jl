@@ -269,7 +269,7 @@ function check_branching_levels(levels::Vector{Symbol})
 end
 
 """
-    select_branching_decisions(paths, data; levels = DEFAULT_BRANCHING_LEVELS, tol = 1e-6)
+    select_branching_decisions(paths, data; levels = DESAULNIERS_BRANCHING_LEVELS, tol = 1e-6)
 
 The branching decisions of the two children of a node whose LP solution has
 support `paths`, or `nothing` if the quantities of all `levels` are integral
@@ -281,7 +281,7 @@ function select_branching_decisions(
     paths::Vector{Tuple{Float64, Path}},
     data::EVRPData,
     ;
-    levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS,
+    levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS,
     tol::Float64 = 1e-6,
 )
     function get_branching_candidates_at_level(level::Symbol)
@@ -512,7 +512,7 @@ Base.@kwdef struct BPOptions
     ip_heuristic_every::Int = 1
     use_insertion_heuristic::Bool = true
     insertion_heuristic_time_limit::Float64 = 10.0
-    branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS
+    branching_levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS
     time_limit::Float64 = Inf
     verbose::Int = 1
 end
@@ -955,7 +955,7 @@ function branch_and_price(
     ip_heuristic_every::Int = 1,
     use_insertion_heuristic::Bool = true,
     insertion_heuristic_time_limit::Float64 = 10.0,
-    branching_levels::Vector{Symbol} = DEFAULT_BRANCHING_LEVELS,
+    branching_levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS,
     time_limit::Float64 = Inf,
     verbose::Integer = 1,
     instance_name::String = "",
