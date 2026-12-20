@@ -222,8 +222,12 @@ end
 end
 
 @testset "Pricing on a node graph, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
-    method in [SubpathStitching(), Monodirectional(), Bidirectional()],
-    nonlinear in [false, true]
+    (method, nonlinear) in [
+        (method, nonlinear)
+        for method in [SubpathStitching(), SubpathBidirectional(), Monodirectional(), Bidirectional()]
+        for nonlinear in [false, true]
+            if !(method isa SubpathBidirectional && nonlinear)
+    ]
 
     settings = ProblemSettings(
         use_load = true, use_time_windows = true,

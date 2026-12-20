@@ -203,8 +203,12 @@ function solve_root(method, node_settings; kwargs...)
 end
 
 @testset "2-path cuts in solve_node!, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
-    method in [SubpathStitching(), Monodirectional(), Bidirectional()],
-    nonlinear in [false, true]
+    (method, nonlinear) in [
+        (method, nonlinear)
+        for method in [SubpathStitching(), SubpathBidirectional(), Monodirectional(), Bidirectional()]
+        for nonlinear in [false, true]
+            if !(method isa SubpathBidirectional && nonlinear)
+    ]
 
     node_settings = ProblemSettings(
         use_load = true, use_time_windows = true,
@@ -230,7 +234,7 @@ end
 end
 
 @testset "2-path cuts in the column generation driver, $method" for
-    method in ["subpath", "monodirectional", "bidirectional"]
+    method in ["subpath", "subpath_bidirectional", "monodirectional", "bidirectional"]
 
     run(; kwargs...) = solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts(
         node_data, node_graph;

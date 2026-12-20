@@ -133,8 +133,12 @@ end
 end
 
 @testset "Pricing reduced costs, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
-    method in [SubpathStitching(), Monodirectional(), Bidirectional()],
-    nonlinear in [false, true]
+    (method, nonlinear) in [
+        (method, nonlinear)
+        for method in [SubpathStitching(), SubpathBidirectional(), Monodirectional(), Bidirectional()]
+        for nonlinear in [false, true]
+            if !(method isa SubpathBidirectional && nonlinear)
+    ]
 
     lp = solve_lp!(rmp)
     duals = lp["duals"]

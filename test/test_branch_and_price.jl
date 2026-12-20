@@ -5,9 +5,11 @@
 # pricing method, with linear and nonlinear charging, must prove the same
 # optimum with a valid elementary solution, with and without 2-path and SR3
 # cuts, and with the branching levels of Desaulniers et al. (2016) as well
-# as the default ones; a time limit must stop the search with consistent
-# bounds. The insertion heuristic must run at the root, skip the nodes that
-# a known solution fits, and leave the optimum unchanged when turned off.
+# as the default ones; "subpath_bidirectional" runs with linear charging
+# only, and must reject nonlinear charging. A time limit must stop the search
+# with consistent bounds. The insertion heuristic must run at the root, skip
+# the nodes that a known solution fits, and leave the optimum unchanged when
+# turned off.
 # Run from the repo root: julia --project=. test/test_branch_and_price.jl
 
 using Test
@@ -40,8 +42,12 @@ function run_branch_and_price(; method, nonlinear = false, kwargs...)
 end
 
 @testset "Optimum, $method, $(nonlinear ? "nonlinear" : "linear"), $(use_two_path_cuts ? "2-path" : "no 2-path"), $(use_SR3_cuts ? "SR3" : "no SR3")" for
-    method in ["subpath", "monodirectional", "bidirectional"],
-    nonlinear in [false, true],
+    (method, nonlinear) in [
+        (method, nonlinear)
+        for method in ["subpath", "subpath_bidirectional", "monodirectional", "bidirectional"]
+        for nonlinear in [false, true]
+            if !(method == "subpath_bidirectional" && nonlinear)
+    ],
     use_two_path_cuts in [false, true],
     use_SR3_cuts in [true, false]
 
@@ -70,13 +76,17 @@ end
 end
 
 @testset "Branching levels of Desaulniers et al., $method" for
-    method in ["subpath", "monodirectional", "bidirectional"]
+    method in ["subpath", "subpath_bidirectional", "monodirectional", "bidirectional"]
 
     r = run_branch_and_price(; method, branching_levels = DESAULNIERS_BRANCHING_LEVELS)
     @test r.status == :optimal
     @test r.upper_bound ≈ OPTIMUM
     @test r.lower_bound ≈ OPTIMUM
     @test r.n_nodes > 1
+end
+
+@testset "subpath_bidirectional rejects nonlinear charging" begin
+    @test_throws ArgumentError run_branch_and_price(; method = "subpath_bidirectional", nonlinear = true)
 end
 
 @testset "Branching levels option" begin

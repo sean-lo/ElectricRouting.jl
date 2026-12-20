@@ -1,9 +1,9 @@
 # Regression check for refactors: runs small multidepot instances through all
 # pricing methods, with linear and with nonlinear charging (the default
-# montoya_charging_function), and checks invariants that must hold for any
-# correct implementation, plus (optionally) exact agreement with a frozen
-# baseline. Runs are keyed "instance/method" (linear charging) and
-# "instance/method/nonlinear".
+# montoya_charging_function; "subpath_bidirectional" with linear charging
+# only), and checks invariants that must hold for any correct implementation,
+# plus (optionally) exact agreement with a frozen baseline. Runs are keyed
+# "instance/method" (linear charging) and "instance/method/nonlinear".
 #
 # Always checked (failure = bug):
 #   1. First-round CGLP objective (initial ng-relaxation, no cuts) equals the
@@ -48,8 +48,19 @@ const INSTANCES = [
     "016_08_small_01", "016_08_small_02", "016_08_small_03",
     "016_08_big_01", "016_08_big_02", "016_08_big_03",
 ]
-const METHODS = ["subpath", "monodirectional", "bidirectional"]
+const METHODS = ["subpath", "subpath_bidirectional", "monodirectional", "bidirectional"]
 const CHARGING = [false, true] # use_nonlinear_charging
+# Methods that support only linear charging
+const LINEAR_ONLY_METHODS = ["subpath_bidirectional"]
+
+"The methods to run with linear (`nonlinear = false`) or nonlinear charging."
+function get_methods_for_charging(nonlinear::Bool)
+    return (
+        nonlinear
+        ? setdiff(METHODS, LINEAR_ONLY_METHODS)
+        : METHODS
+    )
+end
 const RTOL = 1e-6
 
 # Settings of experiments/multidepot/03a, except best-first exploration and one
@@ -121,12 +132,12 @@ function main(args)
     env = Gurobi.Env()
 
     # Warm-up, so that compilation is not timed
-    for nonlinear in CHARGING, method in METHODS
+    for nonlinear in CHARGING, method in get_methods_for_charging(nonlinear)
         run_one(first(INSTANCES), method, nonlinear, env)
     end
 
     results = Dict{String, Any}()
-    for nonlinear in CHARGING, instance in INSTANCES, method in METHODS
+    for nonlinear in CHARGING, instance in INSTANCES, method in get_methods_for_charging(nonlinear)
         key = run_key(instance, method, nonlinear)
         r = run_one(instance, method, nonlinear, env)
         results[key] = r
@@ -212,7 +223,7 @@ next to the baseline's total (shown as "--" if a baseline run has no time).
 function print_runtimes(results, baseline)
     println("\nRuntimes (s), column generation only (not checked):")
     @printf("  %-28s %9s %9s %7s\n", "", "now", "baseline", "ratio")
-    for nonlinear in CHARGING, method in METHODS
+    for nonlinear in CHARGING, method in get_methods_for_charging(nonlinear)
         run_keys = [run_key(instance, method, nonlinear) for instance in INSTANCES]
         now = sum(results[k]["time"] for k in run_keys)
         label = nonlinear ? "$method/nonlinear" : method
