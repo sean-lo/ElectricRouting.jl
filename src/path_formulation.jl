@@ -833,7 +833,8 @@ function find_negative_reduced_cost_paths(
                 master_modified_costs,
                 master_duals,
             )
-            if master_reduced_cost ≥ -1e-6
+            # The tolerance of pricing: below -1e-3 per arc
+            if master_reduced_cost ≥ -1e-3 * length(p.arcs)
                 continue
             end
             push!(
@@ -991,6 +992,16 @@ end
 # `on_iteration`, if a function, is called after each iteration with
 # `(iteration, objective, n_columns, n_new_columns)`: the LP value of the
 # iteration, and the columns in the master after adding the new ones.
+#
+# With `options.dual_smoothing` set to Neame or Wentges smoothing, each
+# iteration prices at α_k center + (1 − α_k) π_out (see `DualSmoothing`),
+# where π_out are the optimal duals of the master and α_k = max(0, 1 − k(1 − α))
+# at the k-th pricing at the same π_out. A mispricing, where no column has
+# negative reduced cost at π_out, adds no column; the next iteration
+# re-solves the unchanged master and prices with a smaller α_k. Column
+# generation converges only when pricing at π_out itself finds no column.
+# The stability center is reset at each call, since the rows of the master
+# change between calls (cuts, ng-route expansion, branching).
 function run_column_generation!(
     rmp::RestrictedMaster,
     data::EVRPData,
@@ -1024,8 +1035,17 @@ function run_column_generation!(
     CG_params["lp_relaxation_constraint_time_taken"] = Float64[]
     CG_params["number_of_new_paths"] = Int[]
     CG_params["lagrangian_bound"] = Float64[]
+    CG_params["smoothing_α"] = Float64[]
+    CG_params["n_mispricings"] = 0
     CG_params["converged"] = false
     CG_params["cycled"] = false
+
+    smoothing = options.dual_smoothing
+    # Stability center of smoothing (`nothing` until there is one) and, for
+    # Wentges smoothing, the Lagrangian bound at it
+    center = nothing
+    center_bound = -Inf
+    n_consecutive_mispricings = 0
 
     while (
         !converged
@@ -1044,6 +1064,23 @@ function run_column_generation!(
         if CGLP_results["errored"]
             break
         end
+        master_duals = CGLP_results["duals"]
+        α = (
+            smoothing isa NoSmoothing
+            ? 0.0
+            : max(0.0, 1 - (n_consecutive_mispricings + 1) * (1 - smoothing.α))
+        )
+        # α below 1e-9 is 0 up to rounding (e.g. 1 − 10 × (1 − 0.9))
+        if (
+            isnothing(center)
+            || α < 1e-9
+        )
+            α = 0.0
+            priced_duals = master_duals
+        else
+            priced_duals = combine_duals(center, master_duals, α)
+        end
+        push!(CG_params["smoothing_α"], α)
 
         (
             timed_out,
@@ -1056,8 +1093,8 @@ function run_column_generation!(
             settings,
             options,
             CG_params,
-            CGLP_results["duals"],
-            CGLP_results["duals"],
+            priced_duals,
+            master_duals,
             printlist,
             ;
             ng_neighborhoods = ng_neighborhoods,
@@ -1067,8 +1104,34 @@ function run_column_generation!(
         if timed_out
             break
         end
-        if generated_paths_count == 0
+        mispriced = false
+        if generated_paths_count > 0
+            n_consecutive_mispricings = 0
+        elseif priced_duals === master_duals
             converged = true
+        else
+            mispriced = true
+            n_consecutive_mispricings += 1
+            CG_params["n_mispricings"] += 1
+        end
+        # Move the stability center: Neame to the point priced at, Wentges
+        # to it only if exact pricing gave it a better Lagrangian bound.
+        # While artificial columns are in the LP solution, the duals are of
+        # the order of their cost (1e10) and would make a poor center, so
+        # smoothing starts once there are none.
+        if (
+            smoothing isa NeameSmoothing
+            && !CGLP_results["artificial"]
+        )
+            center = priced_duals
+        elseif (
+            smoothing isa WentgesSmoothing
+            && !CGLP_results["artificial"]
+            && !isnan(lagrangian_bound)
+            && lagrangian_bound > center_bound
+        )
+            center = priced_duals
+            center_bound = lagrangian_bound
         end
 
         mp_constraint_time = add_paths_to_master!(rmp, generated_paths, data)
@@ -1098,7 +1161,8 @@ function run_column_generation!(
                 CG_params["sp_full_time_taken"][counter],                
                 CG_params["lp_relaxation_constraint_time_taken"][counter],
                 CG_params["number_of_new_paths"][counter],
-                (options.use_pruned_graph ? "- H" : ""),
+                (options.use_pruned_graph ? "- H" : "")
+                * (mispriced ? " M" : ""),
             ),
             options.verbose,
         )
@@ -1108,6 +1172,7 @@ function run_column_generation!(
             length(CG_params["number_of_paths"]) >= 2
             && CG_params["number_of_paths"][end] == CG_params["number_of_paths"][end-1]
             && !converged
+            && !mispriced
         )
             CG_params["cycled"] = true
             add_message!(printlist, "CG cycling error.\n", options.verbose)
