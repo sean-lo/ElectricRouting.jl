@@ -657,6 +657,12 @@ function print_branch_and_price_run_details(
     println("Pricing")
     line("method", nameof(typeof(options.pricing_method)))
     line("exploration", nameof(typeof(options.pricing_exploration_method)))
+    line("dual smoothing", (
+        options.dual_smoothing isa NoSmoothing
+        ? "no"
+        : "$(nameof(typeof(options.dual_smoothing))), α = $(options.dual_smoothing.α)"
+    ))
+    line("stop on Lagrangian bound?", options.stop_on_lagrangian_bound)
     line("pruned graph", (
         options.use_pruned_graph
         ? "outdegrees $(options.prune_graph_outdegree_sequence)"
@@ -931,6 +937,9 @@ function branch_and_price(
     use_pruned_graph::Bool = true,
     prune_graph_outdegree_sequence::Vector{Int} = Int[3, 8],
     pricing_exploration_method::String = "bestfirst",
+    dual_smoothing::String = "none",
+    dual_smoothing_alpha::Float64 = 0.8,
+    stop_on_lagrangian_bound::Bool = false,
     ngroute_neighborhood_size::Union{Int, Nothing} = nothing,
     ngroute_neighborhood_charging_size::Int = 1,
     ng_neighborhoods::Union{BitMatrix, Nothing} = nothing,
@@ -1042,6 +1051,8 @@ function branch_and_price(
     options = CGOptions(
         pricing_method = parse_pricing_method(method),
         pricing_exploration_method = parse_exploration_method(pricing_exploration_method),
+        dual_smoothing = parse_dual_smoothing(dual_smoothing, dual_smoothing_alpha),
+        stop_on_lagrangian_bound = stop_on_lagrangian_bound,
         use_pruned_graph = use_pruned_graph,
         prune_graph_outdegree_sequence = prune_graph_outdegree_sequence,
         ngroute_neighborhood_size = ngroute_neighborhood_size,
