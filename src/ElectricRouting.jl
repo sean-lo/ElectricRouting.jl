@@ -43,6 +43,7 @@ export PricingMethod, SubpathMonodirectional, SubpathBidirectional,
     PathMonodirectional, PathBidirectional,
     PricingResult, solve_pricing_problem
 export ExplorationMethod, BestFirst, BreadthFirst
+export DualSmoothing, NoSmoothing, NeameSmoothing, WentgesSmoothing
 
 # Instances and graphs
 export generate_instance, generate_graph_from_data, prune_graph,

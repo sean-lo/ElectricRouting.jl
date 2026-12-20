@@ -494,6 +494,43 @@ struct BestFirst <: ExplorationMethod end
 struct BreadthFirst <: ExplorationMethod end
 
 """
+    DualSmoothing
+
+Duals at which column generation prices: `NoSmoothing()` prices at the
+optimal duals π_out of the master; `NeameSmoothing(α)` and
+`WentgesSmoothing(α)` price at α π̄ + (1 − α) π_out, for a stability center
+π̄:
+- Neame (1999): π̄ is the previous smoothed point (exponential smoothing);
+- Wentges (1997): π̄ is the smoothed point with the best Lagrangian bound
+  so far.
+After a mispricing (no column with negative reduced cost at π_out), α is
+decreased until it reaches 0 (Pessoa et al. 2018), so column generation
+still ends by pricing exactly at π_out.
+"""
+abstract type DualSmoothing end
+struct NoSmoothing <: DualSmoothing end
+
+struct NeameSmoothing <: DualSmoothing
+    α::Float64
+    function NeameSmoothing(α::Real)
+        if !(0 ≤ α < 1)
+            throw(ArgumentError("α must be in [0, 1), got $α"))
+        end
+        return new(α)
+    end
+end
+
+struct WentgesSmoothing <: DualSmoothing
+    α::Float64
+    function WentgesSmoothing(α::Real)
+        if !(0 ≤ α < 1)
+            throw(ArgumentError("α must be in [0, 1), got $α"))
+        end
+        return new(α)
+    end
+end
+
+"""
     CGOptions(; kwargs...)
 
 Algorithm settings for column generation: pricing method and exploration
@@ -510,10 +547,13 @@ of each charging station.
 2-path cuts (`use_two_path_cuts`) are separated on vertex sets of at most
 `max_two_path_set_size` customers and stations, adding at most
 `max_two_path_cuts` per round (see two_path_cuts.jl).
+
+`dual_smoothing` sets the duals at which pricing runs (see `DualSmoothing`).
 """
 Base.@kwdef struct CGOptions
     pricing_method::PricingMethod = SubpathMonodirectional()
     pricing_exploration_method::ExplorationMethod = BestFirst()
+    dual_smoothing::DualSmoothing = NoSmoothing()
     use_pruned_graph::Bool = true
     prune_graph_outdegree_sequence::Vector{Int} = [3, 8]
     ngroute_neighborhood_size::Union{Int, Nothing} = nothing

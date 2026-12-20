@@ -236,6 +236,37 @@ function Duals(rmp::RestrictedMaster, data::EVRPData)
 end
 
 """
+    combine_duals(center, duals, α)
+
+The duals `α center + (1 − α) duals`, entry by entry, over the rows of
+`duals`. A row that is not in `center` gets the dual 0 there.
+"""
+function combine_duals(
+    center::Duals,
+    duals::Duals,
+    α::Float64,
+)
+    function combine_dicts(
+        center_dict::Dict{K, Float64},
+        dict::Dict{K, Float64},
+    ) where {K}
+        return Dict{K, Float64}(
+            key => α * get(center_dict, key, 0.0) + (1 - α) * val
+            for (key, val) in pairs(dict)
+        )
+    end
+
+    return Duals(
+        combine_dicts(center.κ, duals.κ),
+        combine_dicts(center.μ, duals.μ),
+        α .* center.ν .+ (1 - α) .* duals.ν,
+        combine_dicts(center.λ, duals.λ),
+        combine_dicts(center.arc_set, duals.arc_set),
+        combine_dicts(center.two_path, duals.two_path),
+    )
+end
+
+"""
     compute_arc_modified_costs(data, duals::Duals)
 
 Arc costs minus the duals of the rows that each arc enters or leaves,
