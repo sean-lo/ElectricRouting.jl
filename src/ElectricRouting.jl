@@ -39,7 +39,7 @@ export LinearCharging,
 
 # Problem settings
 export ProblemSettings, CGOptions
-export PricingMethod, SubpathStitching, SubpathBidirectional,
+export PricingMethod, SubpathMonodirectional, SubpathBidirectional,
     PathMonodirectional, PathBidirectional,
     PricingResult, solve_pricing_problem
 export ExplorationMethod, BestFirst, BreadthFirst

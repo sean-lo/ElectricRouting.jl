@@ -48,7 +48,7 @@ const INSTANCES = [
     "016_08_small_01", "016_08_small_02", "016_08_small_03",
     "016_08_big_01", "016_08_big_02", "016_08_big_03",
 ]
-const METHODS = ["subpath", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
+const METHODS = ["subpath_monodirectional", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
 const CHARGING = [false, true] # use_nonlinear_charging
 # Methods that support only linear charging
 const LINEAR_ONLY_METHODS = ["subpath_bidirectional"]
@@ -174,9 +174,9 @@ function main(args)
         if !isapprox(r["LP_first"], b["LP_first"]; rtol = RTOL)
             push!(failed, "$key: LP_first = $(r["LP_first"]), baseline $(b["LP_first"])")
         end
-        subpath = results[run_key(instance, "subpath", nonlinear)]
-        if method != "subpath" && !isapprox(r["LP_first"], subpath["LP_first"]; rtol = RTOL)
-            push!(failed, "$key: LP_first = $(r["LP_first"]) differs from subpath: $(subpath["LP_first"])")
+        subpath = results[run_key(instance, "subpath_monodirectional", nonlinear)]
+        if method != "subpath_monodirectional" && !isapprox(r["LP_first"], subpath["LP_first"]; rtol = RTOL)
+            push!(failed, "$key: LP_first = $(r["LP_first"]) differs from subpath_monodirectional: $(subpath["LP_first"])")
         end
         # 2. valid lower bound (linear charging)
         if !nonlinear && !isnothing(bks) && r["CG_converged"] && r["LP_final"] > bks * (1 + RTOL)

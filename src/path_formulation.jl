@@ -1676,8 +1676,8 @@ function solve_node!(
 end
 
 function parse_pricing_method(method::String)
-    if method == "subpath"
-        return SubpathStitching()
+    if method == "subpath_monodirectional"
+        return SubpathMonodirectional()
     end
     if method == "subpath_bidirectional"
         return SubpathBidirectional()
@@ -1690,7 +1690,7 @@ function parse_pricing_method(method::String)
     end
     throw(ArgumentError(
         "Unknown method \"$method\": "
-        * "expected \"subpath\", \"subpath_bidirectional\", "
+        * "expected \"subpath_monodirectional\", \"subpath_bidirectional\", "
         * "\"path_monodirectional\" or \"path_bidirectional\"."
     ))
 end
@@ -1713,7 +1713,7 @@ function solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts(
     graph::EVRPGraph,
     ;
     Env::Union{Nothing, Gurobi.Env} = nothing,
-    method::String = "subpath",
+    method::String = "subpath_monodirectional",
     use_time_windows::Bool = false,
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,

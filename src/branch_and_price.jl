@@ -923,7 +923,7 @@ function branch_and_price(
     graph::EVRPGraph,
     ;
     Env::Union{Nothing, Gurobi.Env} = nothing,
-    method::String = "subpath",
+    method::String = "subpath_monodirectional",
     use_time_windows::Bool = false,
     use_load::Bool = false,
     use_nonlinear_charging::Bool = false,

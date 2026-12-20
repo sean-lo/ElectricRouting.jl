@@ -2,7 +2,8 @@
 # labeling on subpaths generated forward. Reversed subpath labels must equal
 # the labels of the reversed node sequences in the reversed instance, and
 # pricing must find the same minimum reduced cost from each start depot as
-# "subpath", with columns whose reduced cost matches their arcs and cuts.
+# "subpath_monodirectional", with columns whose reduced cost matches their
+# arcs and cuts.
 # Run from the repo root: julia --project=. test/test_subpath_bidirectional.jl
 
 using Test
@@ -143,7 +144,7 @@ pricing_λ = Dict(
     (2, 7, 9) => -0.25 * customer_duals[7],
 )
 
-@testset "Pricing matches subpath, $(use_pruned_graph ? "pruned" : "full") graph, $(use_time_windows ? "time windows" : "no time windows")" for
+@testset "Pricing matches subpath_monodirectional, $(use_pruned_graph ? "pruned" : "full") graph, $(use_time_windows ? "time windows" : "no time windows")" for
     use_pruned_graph in [false, true],
     use_time_windows in [true, false]
 
@@ -160,7 +161,7 @@ pricing_λ = Dict(
             pricing_modified_costs, pricing_λ;
             ng_neighborhoods = ng_neighborhoods,
         )
-        for method in [SubpathStitching(), SubpathBidirectional()]
+        for method in [SubpathMonodirectional(), SubpathBidirectional()]
     ]
     @test !bidirectional.timed_out
     @test keys(bidirectional.min_reduced_cost) == keys(forward.min_reduced_cost)

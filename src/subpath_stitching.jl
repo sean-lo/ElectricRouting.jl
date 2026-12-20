@@ -1046,7 +1046,7 @@ function get_paths_from_negative_path_labels(
 end
 
 function solve_pricing_problem(
-    ::SubpathStitching,
+    ::SubpathMonodirectional,
     data::EVRPData, 
     graph::EVRPGraph,
     settings::ProblemSettings,
@@ -1408,10 +1408,11 @@ end
     solve_pricing_problem(::SubpathBidirectional, data, graph, settings, modified_costs, λ; ...)
 
 Our subpath-based pricing with partial paths labeled from both ends, for
-linear charging. Subpaths are generated forward, as for `SubpathStitching`.
-Forward partial paths from each start depot (`get_start_depots`) are extended
-while their earliest time is at most the midpoint T/2. Backward partial paths
-are forward partial paths on the reversed subpaths
+linear charging. Subpaths are generated forward, as for
+`SubpathMonodirectional`. Forward partial paths from each start depot
+(`get_start_depots`) are extended while their earliest time is at most the
+midpoint T/2. Backward partial paths are forward partial paths on the
+reversed subpaths
 (`reverse_all_subpath_labels`), in reversed time `T - τ`, from every depot,
 as `v_end` only bounds the routes ending at a depot from below. They are
 extended while their earliest reversed time is at most T/2, and pruned with

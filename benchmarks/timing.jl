@@ -2,12 +2,13 @@
 #
 #   julia --project=. benchmarks/timing.jl [--reps N] [--first-run K] [--time-limit S] [--nonlinear] METHODS INSTANCE...
 #
-# METHODS is a comma-separated list, e.g. "subpath,path_monodirectional". Each instance and
-# method is run N times (default 2) after a warm-up on 016_08_small_03, and
-# prints one line per run (`--nonlinear` uses the default nonlinear charging
+# METHODS is a comma-separated list, e.g.
+# "subpath_monodirectional,path_monodirectional". Each instance and method is
+# run N times (default 2) after a warm-up on 016_08_small_03, and prints one
+# line per run (`--nonlinear` uses the default nonlinear charging
 # function instead of linear charging):
 #
-#   016_08_big_01/subpath                   run 1  total    3.26 s  pricing    2.55 s  LP 115130.0  IP 115130.0  cols 2754
+#   016_08_big_01/subpath_monodirectional   run 1  total    3.26 s  pricing    2.55 s  LP 115130.0  IP 115130.0  cols 2754
 #
 # The package comes from the active project, so `--project=<dir>` times the code
 # in <dir>; benchmarks/compare.sh uses this to time a previous commit.

@@ -445,17 +445,18 @@ end
 """
     PricingMethod
 
-How the pricing problem builds paths: `SubpathStitching()` (ours, method
-`"subpath"`), `SubpathBidirectional()` (ours with partial paths labeled from
-both ends, method `"subpath_bidirectional"`, linear charging only), or
-`PathMonodirectional()` or `PathBidirectional()` path-based labeling (methods
-`"path_monodirectional"` and `"path_bidirectional"`). Together with the
+How the pricing problem builds paths: `SubpathMonodirectional()` (ours,
+method `"subpath_monodirectional"`), `SubpathBidirectional()` (ours with
+partial paths labeled from both ends, method `"subpath_bidirectional"`,
+linear charging only), or `PathMonodirectional()` or `PathBidirectional()`
+path-based labeling (methods `"path_monodirectional"` and
+`"path_bidirectional"`). Together with the
 charging model in `ProblemSettings` it determines the algorithm: path-based
 labeling follows Desaulniers et al. (2016) for linear charging and Nafstad,
 Desaulniers & Stålhane (2025) for nonlinear charging.
 """
 abstract type PricingMethod end
-struct SubpathStitching <: PricingMethod end
+struct SubpathMonodirectional <: PricingMethod end
 struct SubpathBidirectional <: PricingMethod end
 struct PathMonodirectional <: PricingMethod end
 struct PathBidirectional <: PricingMethod end
@@ -511,7 +512,7 @@ of each charging station.
 `max_two_path_cuts` per round (see two_path_cuts.jl).
 """
 Base.@kwdef struct CGOptions
-    pricing_method::PricingMethod = SubpathStitching()
+    pricing_method::PricingMethod = SubpathMonodirectional()
     pricing_exploration_method::ExplorationMethod = BestFirst()
     use_pruned_graph::Bool = true
     prune_graph_outdegree_sequence::Vector{Int} = [3, 8]

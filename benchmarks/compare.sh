@@ -9,15 +9,16 @@
 #   -t SECONDS  time limit per instance (default 600)
 #   -l          nonlinear charging (default linear)
 #
-# Example: benchmarks/compare.sh subpath,path_monodirectional 016_08_big_01 032_08_small_01
+# Example: benchmarks/compare.sh subpath_monodirectional,path_monodirectional 016_08_big_01 032_08_small_01
 #
 # REF's src/, Project.toml and Manifest.toml are extracted to
 # $TMPDIR/ElectricRouting-<sha> and reused on later calls; the first call
 # precompiles the package there, which takes a minute or two. REF must accept
 # the keyword arguments used in benchmarks/timing.jl. If REF predates the
-# renaming of methods "monodirectional" and "bidirectional" to
-# "path_monodirectional" and "path_bidirectional", BASE runs them under their
-# old names, and its lines show the new ones.
+# renaming of methods "subpath" to "subpath_monodirectional", or of
+# "monodirectional" and "bidirectional" to "path_monodirectional" and
+# "path_bidirectional", BASE runs them under their old names, and its lines
+# show the new ones.
 set -euo pipefail
 
 ref=HEAD
@@ -30,12 +31,12 @@ while getopts "r:n:t:l" opt; do
         n) rounds=$OPTARG ;;
         t) time_limit=$OPTARG ;;
         l) nonlinear=(--nonlinear) ;;
-        *) sed -n '2,20p' "$0"; exit 1 ;;
+        *) sed -n '2,21p' "$0"; exit 1 ;;
     esac
 done
 shift $((OPTIND - 1))
 if [ $# -lt 2 ]; then
-    sed -n '2,20p' "$0"
+    sed -n '2,21p' "$0"
     exit 1
 fi
 
@@ -49,24 +50,27 @@ fi
 echo "BASE = $ref ($sha) in $base"
 echo "NEW  = working tree in $repo"
 
-# Method names for BASE: the old names of the path-based methods if BASE
-# predates their renaming
+# Method names for BASE: the old names of the methods that BASE predates the
+# renaming of
 methods=$1
 shift
 base_methods=$methods
+if ! grep -q '"subpath_monodirectional"' "$base/src/path_formulation.jl"; then
+    base_methods=$(echo "$base_methods" | sed -E 's/(^|,)subpath_monodirectional(,|$)/\1subpath\2/g')
+fi
 if ! grep -q '"path_monodirectional"' "$base/src/path_formulation.jl"; then
-    base_methods=$(echo "$methods" | sed -E 's/(^|,)path_(monodirectional|bidirectional)/\1\2/g')
+    base_methods=$(echo "$base_methods" | sed -E 's/(^|,)path_(monodirectional|bidirectional)/\1\2/g')
 fi
 
 run() {  # label project round METHODS INSTANCE...
     local label=$1 project=$2 round=$3
     shift 3
-    # The old names are 5 characters shorter: the 5 spaces after them keep the
-    # columns aligned with the new names
+    # The old names are 16 ("subpath") and 5 characters shorter: as many of
+    # the spaces after them keep the columns aligned with the new names
     julia --project="$project" "$repo/benchmarks/timing.jl" \
         --reps 1 --first-run "$round" --time-limit "$time_limit" ${nonlinear[@]+"${nonlinear[@]}"} "$@" 2>&1 |
         grep -E '^[0-9]{3}_[0-9]{2}_(small|big)_[0-9]{2}/|ERROR' |
-        sed -E "s#/(monodirectional|bidirectional)     #/path_\1#; s/^/$label /"
+        sed -E "s#/subpath {16}#/subpath_monodirectional#; s#/(monodirectional|bidirectional) {5}#/path_\1#; s/^/$label /"
 }
 
 for ((r = 1; r <= rounds; r++)); do

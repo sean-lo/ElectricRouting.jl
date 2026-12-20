@@ -44,7 +44,7 @@ end
 @testset "Optimum, $method, $(nonlinear ? "nonlinear" : "linear"), $(use_two_path_cuts ? "2-path" : "no 2-path"), $(use_SR3_cuts ? "SR3" : "no SR3")" for
     (method, nonlinear) in [
         (method, nonlinear)
-        for method in ["subpath", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
+        for method in ["subpath_monodirectional", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
         for nonlinear in [false, true]
             if !(method == "subpath_bidirectional" && nonlinear)
     ],
@@ -76,7 +76,7 @@ end
 end
 
 @testset "Branching levels of Desaulniers et al., $method" for
-    method in ["subpath", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
+    method in ["subpath_monodirectional", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
 
     r = run_branch_and_price(; method, branching_levels = DESAULNIERS_BRANCHING_LEVELS)
     @test r.status == :optimal
@@ -91,7 +91,7 @@ end
 
 @testset "Branching levels option" begin
     # Invalid levels are rejected before the root is solved
-    @test_throws ArgumentError run_branch_and_price(; method = "subpath", branching_levels = [:station_visits])
+    @test_throws ArgumentError run_branch_and_price(; method = "subpath_monodirectional", branching_levels = [:station_visits])
     @test describe_branching_levels(DESAULNIERS_BRANCHING_LEVELS, data) ==
         "routes used, then routes from and to each depot, then station visits, then arc flows"
     @test describe_branching_levels([:station_visits, :arc_flow], data) ==
@@ -99,7 +99,7 @@ end
 end
 
 @testset "Insertion heuristic" begin
-    r = run_branch_and_price(; method = "subpath")
+    r = run_branch_and_price(; method = "subpath_monodirectional")
     root = r.node_log[1]
     # The root has no known solution, so it runs the heuristic, before any IP
     @test root.ran_insertion_heuristic
@@ -114,14 +114,14 @@ end
             if !e.ran_insertion_heuristic
     )
 
-    r_off = run_branch_and_price(; method = "subpath", use_insertion_heuristic = false)
+    r_off = run_branch_and_price(; method = "subpath_monodirectional", use_insertion_heuristic = false)
     @test r_off.status == :optimal
     @test r_off.upper_bound ≈ OPTIMUM
     @test !any(e.ran_insertion_heuristic for e in r_off.node_log)
 end
 
 @testset "Time limit" begin
-    r = run_branch_and_price(; method = "subpath", use_SR3_cuts = false, time_limit = 0.01)
+    r = run_branch_and_price(; method = "subpath_monodirectional", use_SR3_cuts = false, time_limit = 0.01)
     @test r.status == :time_limit
     @test r.n_open ≥ 1
     @test r.lower_bound ≤ r.upper_bound

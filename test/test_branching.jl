@@ -224,7 +224,7 @@ end
 @testset "Pricing on a node graph, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
     (method, nonlinear) in [
         (method, nonlinear)
-        for method in [SubpathStitching(), SubpathBidirectional(), PathMonodirectional(), PathBidirectional()]
+        for method in [SubpathMonodirectional(), SubpathBidirectional(), PathMonodirectional(), PathBidirectional()]
         for nonlinear in [false, true]
             if !(method isa SubpathBidirectional && nonlinear)
     ]
@@ -265,7 +265,7 @@ end
 
 @testset "Node activation" begin
     settings = ProblemSettings(use_load = true, use_time_windows = true)
-    options = CGOptions(pricing_method = SubpathStitching(), ngroute_neighborhood_size = 5, verbose = false)
+    options = CGOptions(pricing_method = SubpathMonodirectional(), ngroute_neighborhood_size = 5, verbose = false)
     ng_neighborhoods = compute_ngroute_neighborhoods(data, options)
     initial_paths = generate_artificial_paths(data)
     add_empty_paths!(initial_paths, data)

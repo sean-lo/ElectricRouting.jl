@@ -34,7 +34,7 @@ nonlinear_settings = ProblemSettings(
     charging_function = montoya_charging_function(data.B),
 )
 options = CGOptions(
-    pricing_method = SubpathStitching(),
+    pricing_method = SubpathMonodirectional(),
     ngroute_neighborhood_size = 5,
     max_SR3_cuts = 3,
     verbose = false,
@@ -135,7 +135,7 @@ end
 @testset "Pricing reduced costs, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear")" for
     (method, nonlinear) in [
         (method, nonlinear)
-        for method in [SubpathStitching(), SubpathBidirectional(), PathMonodirectional(), PathBidirectional()]
+        for method in [SubpathMonodirectional(), SubpathBidirectional(), PathMonodirectional(), PathBidirectional()]
         for nonlinear in [false, true]
             if !(method isa SubpathBidirectional && nonlinear)
     ]
