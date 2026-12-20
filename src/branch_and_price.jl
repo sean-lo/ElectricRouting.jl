@@ -953,7 +953,7 @@ function branch_and_price(
     max_SR3_rounds_node::Int = 2,
     SR3_tailing_off_tol::Float64 = 1e-4,
     ip_heuristic_every::Int = 1,
-    use_insertion_heuristic::Bool = true,
+    use_insertion_heuristic::Bool = false,
     insertion_heuristic_time_limit::Float64 = 10.0,
     branching_levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS,
     time_limit::Float64 = Inf,
