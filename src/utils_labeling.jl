@@ -327,6 +327,30 @@ allocating.
 end
 
 """
+    check_bitvectors_intersect_except(a::BitVector, b::BitVector, i::Int)
+
+Whether `a` and `b` have a set bit in common other than bit `i`, tested
+chunk by chunk without allocating.
+"""
+@inline function check_bitvectors_intersect_except(a::BitVector, b::BitVector, i::Int)
+    a_chunks = a.chunks
+    b_chunks = b.chunks
+    # chunk holding bit i, and the mask clearing it
+    k_i = (i - 1) ÷ 64 + 1
+    mask_i = ~(UInt64(1) << ((i - 1) % 64))
+    @inbounds for k in eachindex(a_chunks)
+        common = a_chunks[k] & b_chunks[k]
+        if k == k_i
+            common &= mask_i
+        end
+        if common != 0
+            return true
+        end
+    end
+    return false
+end
+
+"""
     add_label_to_collection!(collection, label, dominates)
 
 Add `label` to `collection`, the nondominated labels at one node sorted by

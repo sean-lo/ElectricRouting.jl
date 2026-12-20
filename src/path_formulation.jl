@@ -1679,6 +1679,9 @@ function parse_pricing_method(method::String)
     if method == "subpath"
         return SubpathStitching()
     end
+    if method == "subpath_bidirectional"
+        return SubpathBidirectional()
+    end
     if method == "monodirectional"
         return Monodirectional()
     end
@@ -1687,7 +1690,8 @@ function parse_pricing_method(method::String)
     end
     throw(ArgumentError(
         "Unknown method \"$method\": "
-        * "expected \"subpath\", \"monodirectional\" or \"bidirectional\"."
+        * "expected \"subpath\", \"subpath_bidirectional\", "
+        * "\"monodirectional\" or \"bidirectional\"."
     ))
 end
 

@@ -1221,3 +1221,348 @@ function reverse_all_subpath_labels(
     end
     return reversed_subpath_labels
 end
+
+"""
+    merge_ppath_labels(data, settings, cuts, fwd_labels, bwd_labels,
+        time_threshold)
+
+Join forward partial paths `fwd_labels[start_depot][l]` with backward partial
+paths `bwd_labels[end_depot][l]` at charging stations `l`, into routes from a
+start depot to an end depot. Backward labels are forward labels on reversed
+subpaths (`reverse_all_subpath_labels`), in reversed time `T - τ`: a backward
+label with `charge_end_max` c' can leave `l` forwards, with charge at least
+`B - c'`, as late as `T - time_end_earliest`. The vehicle charges at `l`
+between the two halves.
+
+A forward label at a station is joined only if its earliest time exceeds
+`time_threshold`: labels up to the threshold were extended, so each route is
+joined once, at the first station past the threshold. Forward labels at
+depots are complete routes, taken as they are.
+
+Returns the minimum reduced cost of the routes from each start depot (at
+most 0, the empty route), over all joined routes, and, for each forward
+label, its cheapest route if that has negative reduced cost, as `(reduced
+cost, nodes)`.
+"""
+function merge_ppath_labels(
+    data::EVRPData,
+    settings::ProblemSettings{LinearCharging},
+    cuts::CutFamily,
+    fwd_labels::Dict{Int, Dict{Int, Vector{PPathLabel}}},
+    bwd_labels::Dict{Int, Dict{Int, Vector{PPathLabel}}},
+    time_threshold::Float64,
+)
+    min_reduced_cost = Dict{Int, Float64}(o => 0.0 for o in keys(fwd_labels))
+    routes = Tuple{Float64, Vector{Int}}[]
+    for (o, fwd) in pairs(fwd_labels)
+        # Labels at depots are complete routes, sorted by cost
+        for d in data.N_depots
+            for q in fwd[d]
+                if q.cost ≥ 0
+                    break
+                end
+                # the empty route at o
+                if length(q.nodes) == 1
+                    continue
+                end
+                min_reduced_cost[o] = min(min_reduced_cost[o], q.cost)
+                if q.cost < -1e-3 * (length(q.nodes) - 1)
+                    push!(routes, (q.cost, q.nodes))
+                end
+            end
+        end
+
+        for l in data.N_charging
+            fwd_l = fwd[l]
+            if isempty(fwd_l)
+                continue
+            end
+            # lower bound on b.cost over the backward labels at l: buckets are
+            # sorted by cost, and cuts only add to the cost
+            min_completion_cost = minimum(
+                (
+                    first(bwd[l]).cost
+                    for bwd in values(bwd_labels)
+                        if !isempty(bwd[l])
+                );
+                init = Inf,
+            )
+            for q in fwd_l
+                if q.cost + min_completion_cost ≥ 0
+                    break
+                end
+                # labels up to the threshold were extended, and are joined further on
+                if q.time_end_earliest ≤ time_threshold
+                    continue
+                end
+                best_cost = 0.0
+                best_b = nothing
+                for bwd in values(bwd_labels)
+                    for b in bwd[l]
+                        cost = q.cost + b.cost
+                        if cost ≥ best_cost
+                            break
+                        end
+                        if (
+                            settings.use_load
+                            && q.load + b.load > data.C
+                        )
+                            continue
+                        end
+                        if check_bitvectors_intersect_except(q.ng_fset, b.ng_fset, l)
+                            continue
+                        end
+                        cost += compute_concat_cut_cost(q, b, cuts)
+                        if cost ≥ best_cost
+                            continue
+                        end
+                        # charge at l from q.charge_end_max to B - b.charge_end_max
+                        charging_duration = compute_charging_duration(
+                            settings.charging_function,
+                            q.charge_end_max,
+                            data.B - b.charge_end_max,
+                        )
+                        if (
+                            q.time_end_earliest + charging_duration + b.time_end_earliest
+                            > data.T + TIME_CHARGE_TOL
+                        )
+                            continue
+                        end
+                        best_cost = cost
+                        best_b = b
+                    end
+                end
+                if !isnothing(best_b)
+                    min_reduced_cost[o] = min(min_reduced_cost[o], best_cost)
+                    n_arcs = length(q.nodes) + length(best_b.nodes) - 2
+                    if best_cost < -1e-3 * n_arcs
+                        push!(
+                            routes,
+                            (best_cost, append_copy(q.nodes, reverse(best_b.nodes), 2)),
+                        )
+                    end
+                end
+            end
+        end
+    end
+    return (min_reduced_cost, routes)
+end
+
+"""
+    replay_ppath(nodes, data, graph, modified_costs, settings,
+        ng_neighborhoods, cuts)
+
+The forward path label of the route `nodes`, built subpath by subpath, each
+subpath arc by arc with `compute_new_subpath`, and appended with
+`compute_new_path` at each charging station and at the end depot. Errors if
+the route is infeasible.
+"""
+function replay_ppath(
+    nodes::Vector{Int},
+    data::EVRPData,
+    graph::EVRPGraph,
+    modified_costs::Matrix{Float64},
+    settings::ProblemSettings,
+    ng_neighborhoods::BitMatrix,
+    cuts::CutFamily,
+)
+    n_cuts = count_cuts(cuts)
+    p = create_new_path_label(nodes[1], data; n_cuts = n_cuts)
+    s = create_new_subpath_label(
+        nodes[1], data;
+        n_cuts = n_cuts, ng_neighborhoods = ng_neighborhoods,
+    )
+    for k in 2:length(nodes)
+        (feasible, s) = compute_new_subpath(
+            s,
+            data, graph,
+            modified_costs,
+            nodes[k-1], nodes[k],
+            settings, ng_neighborhoods, cuts,
+        )
+        if !feasible
+            error("Route $nodes is infeasible at arc ($(nodes[k-1]), $(nodes[k])).")
+        end
+        if nodes[k] in data.N_customers
+            continue
+        end
+        (feasible, p) = compute_new_path(
+            p,
+            data, graph,
+            s.nodes[1], nodes[k],
+            s,
+            settings, cuts,
+        )
+        if !feasible
+            error("Route $nodes is infeasible at subpath $(s.nodes).")
+        end
+        s = create_new_subpath_label(
+            nodes[k], data;
+            n_cuts = n_cuts, ng_neighborhoods = ng_neighborhoods,
+        )
+    end
+    return p
+end
+
+"""
+    solve_pricing_problem(::SubpathBidirectional, data, graph, settings, modified_costs, λ; ...)
+
+Our subpath-based pricing with partial paths labeled from both ends, for
+linear charging. Subpaths are generated forward, as for `SubpathStitching`.
+Forward partial paths from each start depot (`get_start_depots`) are extended
+while their earliest time is at most the midpoint T/2. Backward partial paths
+are forward partial paths on the reversed subpaths
+(`reverse_all_subpath_labels`), in reversed time `T - τ`, from every depot,
+as `v_end` only bounds the routes ending at a depot from below. They are
+extended while their earliest reversed time is at most T/2, and pruned with
+the bounds of the reversed graph. They are joined by `merge_ppath_labels`,
+and each route with negative reduced cost is rebuilt forward by
+`replay_ppath`, which checks its feasibility and reduced cost.
+"""
+function solve_pricing_problem(
+    ::SubpathBidirectional,
+    data::EVRPData,
+    graph::EVRPGraph,
+    settings::ProblemSettings{LinearCharging},
+    modified_costs::Matrix{Float64},
+    λ::Dict{NTuple{3, Int}, Float64},
+    ;
+    pricing_exploration_method::ExplorationMethod = BestFirst(),
+    ng_neighborhoods::BitMatrix,
+    time_limit::Float64 = Inf,
+)
+    start_time = time()
+
+    cuts = prepare_cuts(λ, data.n_nodes)
+
+    (timed_out, subpath_labels_time, subpath_labels) = generate_all_subpath_labels(
+        data,
+        graph,
+        modified_costs,
+        settings,
+        ng_neighborhoods,
+        cuts,
+        ;
+        pricing_exploration_method = pricing_exploration_method,
+        time_limit = time_limit - (time() - start_time),
+    )
+    subpath_labels_time = round(subpath_labels_time, digits = 3)
+    if timed_out
+        return PricingResult(
+            true, # timed_out
+            Dict{StatePair, Vector{Tuple{Float64, Path}}}(),
+            0, # n_negative_path_labels
+            subpath_labels_time,
+            0.0, # path_labels_time
+            Dict{Int, Float64}(), # min_reduced_cost
+        )
+    end
+
+    path_labels_start_time = time()
+    # Midpoint of the planning horizon (depots have time windows [0, T])
+    midpoint = data.T / 2
+    fwd_labels = Dict{Int, Dict{Int, Vector{PPathLabel}}}()
+    bwd_labels = Dict{Int, Dict{Int, Vector{PPathLabel}}}()
+    for depot in get_start_depots(data)
+        (timed_out, fwd_labels[depot]) = generate_path_labels_from_node(
+            data, graph,
+            subpath_labels,
+            depot,
+            settings, cuts,
+            ;
+            pricing_exploration_method = pricing_exploration_method,
+            time_limit = time_limit - (time() - start_time),
+            time_threshold = midpoint,
+        )
+        if timed_out
+            break
+        end
+    end
+    if !timed_out
+        reversed_subpath_labels = reverse_all_subpath_labels(subpath_labels, data, settings)
+        # Its min_t[i] bounds the time from a depot to node i
+        reversed_graph = reverse_graph(graph, reverse_data(data))
+        for depot in data.N_depots
+            (timed_out, bwd_labels[depot]) = generate_path_labels_from_node(
+                data, reversed_graph,
+                reversed_subpath_labels,
+                depot,
+                settings, cuts,
+                ;
+                pricing_exploration_method = pricing_exploration_method,
+                time_limit = time_limit - (time() - start_time),
+                time_threshold = midpoint,
+            )
+            if timed_out
+                break
+            end
+        end
+    end
+    if timed_out
+        return PricingResult(
+            true, # timed_out
+            Dict{StatePair, Vector{Tuple{Float64, Path}}}(),
+            0, # n_negative_path_labels
+            subpath_labels_time,
+            round(time() - path_labels_start_time, digits = 3),
+            Dict{Int, Float64}(), # min_reduced_cost
+        )
+    end
+
+    (min_reduced_cost, routes) = merge_ppath_labels(
+        data, settings, cuts,
+        fwd_labels, bwd_labels, midpoint,
+    )
+    path_labels_time = round(time() - path_labels_start_time, digits = 3)
+
+    negative_path_labels = Tuple{Float64, PPathLabel}[]
+    for (cost, nodes) in routes
+        p = replay_ppath(
+            nodes,
+            data, graph,
+            modified_costs,
+            settings, ng_neighborhoods, cuts,
+        )
+        # Duals can reach the artificial cost (1e10), and then arc costs that
+        # cancel leave rounding errors in the two sums well above 1e-6.
+        arc_cost_scale = sum(
+            abs(modified_costs[nodes[k], nodes[k+1]])
+            for k in 1:length(nodes)-1
+        )
+        if !isapprox(p.cost, cost; rtol = 1e-9, atol = 1e-6 + 1e-12 * arc_cost_scale)
+            error("Route $nodes: reduced cost $(p.cost) when rebuilt, $cost when joined.")
+        end
+        push!(negative_path_labels, (p.cost, p))
+    end
+    generated_paths = get_paths_from_negative_path_labels(
+        data, graph, settings,
+        negative_path_labels,
+    )
+
+    return PricingResult(
+        false, # timed_out
+        generated_paths,
+        length(negative_path_labels),
+        subpath_labels_time,
+        path_labels_time,
+        min_reduced_cost,
+    )
+end
+
+function solve_pricing_problem(
+    ::SubpathBidirectional,
+    data::EVRPData,
+    graph::EVRPGraph,
+    settings::ProblemSettings,
+    modified_costs::Matrix{Float64},
+    λ::Dict{NTuple{3, Int}, Float64},
+    ;
+    pricing_exploration_method::ExplorationMethod = BestFirst(),
+    ng_neighborhoods::BitMatrix,
+    time_limit::Float64 = Inf,
+)
+    throw(ArgumentError(
+        "Method \"subpath_bidirectional\" supports only linear charging, "
+        * "got $(typeof(settings.charging_function))."
+    ))
+end

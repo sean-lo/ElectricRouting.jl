@@ -446,14 +446,17 @@ end
     PricingMethod
 
 How the pricing problem builds paths: `SubpathStitching()` (ours, method
-`"subpath"`), `Monodirectional()` or `Bidirectional()` path-based labeling
-(methods `"monodirectional"` and `"bidirectional"`). Together with the
-charging model in `ProblemSettings` it determines the algorithm: path-based
-labeling follows Desaulniers et al. (2016) for linear charging and Nafstad,
-Desaulniers & Stålhane (2025) for nonlinear charging.
+`"subpath"`), `SubpathBidirectional()` (ours with partial paths labeled from
+both ends, method `"subpath_bidirectional"`, linear charging only), or
+`Monodirectional()` or `Bidirectional()` path-based labeling (methods
+`"monodirectional"` and `"bidirectional"`). Together with the charging model
+in `ProblemSettings` it determines the algorithm: path-based labeling follows
+Desaulniers et al. (2016) for linear charging and Nafstad, Desaulniers &
+Stålhane (2025) for nonlinear charging.
 """
 abstract type PricingMethod end
 struct SubpathStitching <: PricingMethod end
+struct SubpathBidirectional <: PricingMethod end
 struct Monodirectional <: PricingMethod end
 struct Bidirectional <: PricingMethod end
 
