@@ -943,7 +943,7 @@ function branch_and_price(
     ngroute_neighborhood_size::Union{Int, Nothing} = nothing,
     ngroute_neighborhood_charging_size::Int = 1,
     ng_neighborhoods::Union{BitMatrix, Nothing} = nothing,
-    use_two_path_cuts::Bool = false,
+    use_two_path_cuts::Bool = true,
     max_two_path_set_size::Int = 10,
     max_two_path_cuts::Int = 20,
     use_SR3_cuts::Bool = true,
