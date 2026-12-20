@@ -18,7 +18,7 @@ using ElectricRouting: ColumnPool, add_column!, get_active_column_ids,
     collect_path_solution_support, separate_SR3_cuts, add_SR3_constraints_to_master!,
     ArcSetRow, compute_arc_set_coefficient, add_arc_set_row!, remove_arc_set_row!, remove_SR3_constraint!,
     compute_two_path_coefficient, add_two_path_cuts!,
-    Duals, compute_arc_modified_costs, compute_SR3_coefficient
+    Duals, compute_arc_modified_costs, compute_path_reduced_cost, compute_dual_objective
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
@@ -40,14 +40,6 @@ options = CGOptions(
     verbose = false,
 )
 ng_neighborhoods = compute_ngroute_neighborhoods(data, options)
-
-"Reduced cost of `p` rebuilt from the modified arc costs and the SR3 duals."
-function rebuilt_reduced_cost(p, modified_costs, duals)
-    return (
-        sum(modified_costs[i, j] for (i, j) in p.arcs)
-        - sum((λ * compute_SR3_coefficient(p, S) for (S, λ) in pairs(duals.λ)); init = 0.0)
-    )
-end
 
 "Solve the master's LP and return its duals."
 function solve_lp!(rmp)
@@ -150,7 +142,7 @@ end
     generated = [(c, p) for paths in values(result.paths) for (c, p) in paths]
     @test !isempty(generated)
     for (c, p) in generated
-        @test c ≈ rebuilt_reduced_cost(p, modified_costs, duals) atol = 1e-4 rtol = 1e-9
+        @test c ≈ compute_path_reduced_cost(p, modified_costs, duals) atol = 1e-4 rtol = 1e-9
     end
 end
 
@@ -165,6 +157,8 @@ end
     @test duals.arc_set[rows[1]] < 0 && duals.arc_set[rows[2]] > 0
     @test all(duals.two_path[W] ≥ -1e-6 for W in two_path_Ws)
     @test any(duals.two_path[W] > 1e-6 for W in two_path_Ws)
+    # Strong duality: the duals times the right-hand sides give the LP value
+    @test compute_dual_objective(duals, data) ≈ lp["objective"] rtol = 1e-6
     modified_costs = compute_arc_modified_costs(data, duals)
     for id in get_active_column_ids(pool)
         p = pool.columns[id].path
@@ -177,7 +171,7 @@ end
             @test normalized_coefficient(con, rmp.z[id]) == compute_two_path_coefficient(W, p)
         end
         p.artificial && continue
-        @test reduced_cost(rmp.z[id]) ≈ rebuilt_reduced_cost(p, modified_costs, duals) atol = 1e-4 rtol = 1e-9
+        @test reduced_cost(rmp.z[id]) ≈ compute_path_reduced_cost(p, modified_costs, duals) atol = 1e-4 rtol = 1e-9
     end
 end
 

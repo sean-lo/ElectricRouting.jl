@@ -255,6 +255,86 @@ function compute_arc_modified_costs(data::EVRPData, duals::Duals)
     return modified_costs
 end
 
+"""
+    compute_path_reduced_cost(p, modified_costs, duals)
+
+Reduced cost of the path `p` at the duals `duals`: the sum of the modified
+costs `modified_costs` (`compute_arc_modified_costs(data, duals)`) of its
+arcs, minus the duals of the SR3 rows that it enters.
+"""
+function compute_path_reduced_cost(
+    p::Path,
+    modified_costs::Matrix{Float64},
+    duals::Duals,
+)
+    return (
+        sum(modified_costs[i, j] for (i, j) in p.arcs)
+        - sum(
+            (
+                λ * compute_SR3_coefficient(p, S)
+                for (S, λ) in pairs(duals.λ)
+            );
+            init = 0.0,
+        )
+    )
+end
+
+"""
+    compute_dual_objective(duals, data)
+
+Value of the duals `duals` in the objective of the dual of the master: each
+dual times the right-hand side of its row. At the optimal duals of the master,
+this is its LP value.
+"""
+function compute_dual_objective(duals::Duals, data::EVRPData)
+    return (
+        sum(duals.κ[d] * get(data.v_start, d, 0) for d in data.N_depots)
+        + sum(duals.μ[d] * get(data.v_end, d, 0) for d in data.N_depots)
+        + sum(duals.ν)
+        + sum(values(duals.λ); init = 0.0)
+        + sum(
+            (
+                dual_val * row.rhs
+                for (row, dual_val) in pairs(duals.arc_set)
+            );
+            init = 0.0,
+        )
+        + 2 * sum(values(duals.two_path); init = 0.0)
+    )
+end
+
+"""
+    compute_lagrangian_bound(duals, data, min_reduced_cost)
+
+Lagrangian bound on the LP value of the master at the duals `duals`, given
+`min_reduced_cost[d]`, the minimum reduced cost at `duals` of the routes from
+each start depot `d`, found by exact pricing:
+
+    L(π) = π·b + Σ_d v_start[d] · min(min_reduced_cost[d], 0)
+
+The rows `κ` stay in the Lagrangian subproblem, so each of the `v_start[d]`
+vehicles from depot `d` takes a route of least reduced cost. The minimum is
+capped at 0 to account for the columns that pricing does not generate
+(artificial and empty routes): they are in the master from the start, so
+their reduced cost is nonnegative at its optimal duals, and at any convex
+combination of these. Capping at 0 can only lower the bound, so it stays
+valid. The bound holds for any duals of the right signs, not only for
+optimal ones.
+"""
+function compute_lagrangian_bound(
+    duals::Duals,
+    data::EVRPData,
+    min_reduced_cost::Dict{Int, Float64},
+)
+    return (
+        compute_dual_objective(duals, data)
+        + sum(
+            data.v_start[d] * min(min_reduced_cost[d], 0.0)
+            for d in get_start_depots(data)
+        )
+    )
+end
+
 function generate_artificial_paths(
     data::EVRPData,
 )
@@ -700,7 +780,10 @@ function find_negative_reduced_cost_paths(
 )
     """
     For a given iteration, run the pricing method in `options` to find
-    nondominated paths with negative reduced cost.
+    nondominated paths with negative reduced cost. Return whether pricing
+    timed out, the paths found, their number, and the Lagrangian bound at
+    the duals (see `compute_lagrangian_bound`), or `NaN` if exact pricing
+    did not run to the end.
     """
 
     start_time = time()
@@ -712,6 +795,7 @@ function find_negative_reduced_cost_paths(
     path_labels_total_time = 0.0
 
     found_paths_with_pruned_graph = false
+    lagrangian_bound = NaN
     prune_graph_outdegree_sequence = [
         k for k in (
             options.use_pruned_graph 
@@ -761,7 +845,7 @@ function find_negative_reduced_cost_paths(
                 subpath_labels_total_time + path_labels_total_time,
             )
             push!(CG_params["number_of_new_paths"], generated_paths_count)
-            return (true, generated_paths, generated_paths_count)
+            return (true, generated_paths, generated_paths_count, NaN)
         end
         if generated_paths_count > 0
             found_paths_with_pruned_graph = true
@@ -806,8 +890,13 @@ function find_negative_reduced_cost_paths(
                 subpath_labels_total_time + path_labels_total_time,
             )
             push!(CG_params["number_of_new_paths"], generated_paths_count)
-            return (true, generated_paths, generated_paths_count)
+            return (true, generated_paths, generated_paths_count, NaN)
         end
+        lagrangian_bound = compute_lagrangian_bound(
+            duals,
+            data,
+            result.min_reduced_cost,
+        )
     end
 
     push!(CG_params["sp_base_time_taken"], subpath_labels_total_time)
@@ -817,7 +906,7 @@ function find_negative_reduced_cost_paths(
         subpath_labels_total_time + path_labels_total_time,
     )
     push!(CG_params["number_of_new_paths"], generated_paths_count)
-    return (false, generated_paths, generated_paths_count)
+    return (false, generated_paths, generated_paths_count, lagrangian_bound)
 end
 
 # `on_iteration`, if a function, is called after each iteration with
@@ -855,6 +944,7 @@ function run_column_generation!(
     CG_params["sp_total_time_taken"] = Float64[]
     CG_params["lp_relaxation_constraint_time_taken"] = Float64[]
     CG_params["number_of_new_paths"] = Int[]
+    CG_params["lagrangian_bound"] = Float64[]
     CG_params["converged"] = false
     CG_params["cycled"] = false
 
@@ -880,6 +970,7 @@ function run_column_generation!(
             timed_out,
             generated_paths,
             generated_paths_count,
+            lagrangian_bound,
         ) = find_negative_reduced_cost_paths(
             data,
             graph,
@@ -892,6 +983,7 @@ function run_column_generation!(
             ng_neighborhoods = ng_neighborhoods,
             time_limit = time_limit - (time() - start_time),
         )
+        push!(CG_params["lagrangian_bound"], lagrangian_bound)
         if timed_out
             break
         end
