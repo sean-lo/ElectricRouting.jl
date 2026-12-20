@@ -803,24 +803,54 @@ function find_negative_reduced_cost_paths(
     settings::ProblemSettings,
     options::CGOptions,
     CG_params::Dict{String, Any},
-    CGLP_results::Dict{String, Any},
+    priced_duals::Duals,
+    master_duals::Duals,
     printlist::Vector{String},
     ;
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
 )
     """
-    For a given iteration, run the pricing method in `options` to find
-    nondominated paths with negative reduced cost. Return whether pricing
-    timed out, the paths found, their number, and the Lagrangian bound at
-    the duals (see `compute_lagrangian_bound`), or `NaN` if exact pricing
-    did not run to the end.
+    For a given iteration, run the pricing method in `options` at the duals
+    `priced_duals` to find nondominated paths with negative reduced cost.
+    If `priced_duals` are smoothed duals, not the optimal duals
+    `master_duals` of the master, keep only the paths with negative reduced
+    cost at `master_duals`: the others cannot enter the basis, and may
+    already be in the master. Return whether pricing timed out, the paths
+    found, their number, and the Lagrangian bound at `priced_duals` (see
+    `compute_lagrangian_bound`), or `NaN` if exact pricing did not run to
+    the end.
     """
+    function keep_paths_with_negative_reduced_cost_at_master_duals(
+        paths::Dict{StatePair, Vector{Tuple{Float64, Path}}},
+        master_modified_costs::Matrix{Float64},
+    )
+        kept_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+        n_kept_paths = 0
+        for (state_pair, paths_list) in pairs(paths), (_, p) in paths_list
+            master_reduced_cost = compute_path_reduced_cost(
+                p,
+                master_modified_costs,
+                master_duals,
+            )
+            if master_reduced_cost ≥ -1e-6
+                continue
+            end
+            push!(
+                get!(kept_paths, state_pair, Tuple{Float64, Path}[]),
+                (master_reduced_cost, p),
+            )
+            n_kept_paths += 1
+        end
+        return (kept_paths, n_kept_paths)
+    end
 
     start_time = time()
 
-    duals = CGLP_results["duals"]
-    modified_costs = compute_arc_modified_costs(data, duals)
+    modified_costs = compute_arc_modified_costs(data, priced_duals)
+    # Both are the same object unless smoothing moved the duals
+    smoothed = priced_duals !== master_duals
+    master_modified_costs = compute_arc_modified_costs(data, master_duals)
 
     subpath_labels_total_time = 0.0
     path_labels_total_time = 0.0
@@ -843,7 +873,7 @@ function find_negative_reduced_cost_paths(
             options.pricing_method,
             data, pruned_graph, settings,
             modified_costs,
-            duals.λ, 
+            priced_duals.λ, 
             ;
             pricing_exploration_method = options.pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
@@ -852,6 +882,15 @@ function find_negative_reduced_cost_paths(
         timed_out = result.timed_out
         generated_paths = result.paths
         generated_paths_count = result.n_negative_path_labels
+        if smoothed
+            (
+                generated_paths,
+                generated_paths_count,
+            ) = keep_paths_with_negative_reduced_cost_at_master_duals(
+                generated_paths,
+                master_modified_costs,
+            )
+        end
         subpath_labels_time = result.subpath_labels_time
         path_labels_time = result.path_labels_time
         subpath_labels_total_time += subpath_labels_time
@@ -889,7 +928,7 @@ function find_negative_reduced_cost_paths(
             options.pricing_method,
             data, graph, settings,
             modified_costs,
-            duals.λ, 
+            priced_duals.λ, 
             ;
             pricing_exploration_method = options.pricing_exploration_method,
             ng_neighborhoods = ng_neighborhoods,
@@ -898,6 +937,15 @@ function find_negative_reduced_cost_paths(
         timed_out = result.timed_out
         generated_paths = result.paths
         generated_paths_count = result.n_negative_path_labels
+        if smoothed
+            (
+                generated_paths,
+                generated_paths_count,
+            ) = keep_paths_with_negative_reduced_cost_at_master_duals(
+                generated_paths,
+                master_modified_costs,
+            )
+        end
         subpath_labels_time = result.subpath_labels_time
         path_labels_time = result.path_labels_time
         subpath_labels_total_time += subpath_labels_time
@@ -924,7 +972,7 @@ function find_negative_reduced_cost_paths(
             return (true, generated_paths, generated_paths_count, NaN)
         end
         lagrangian_bound = compute_lagrangian_bound(
-            duals,
+            priced_duals,
             data,
             result.min_reduced_cost,
         )
@@ -1008,7 +1056,8 @@ function run_column_generation!(
             settings,
             options,
             CG_params,
-            CGLP_results,
+            CGLP_results["duals"],
+            CGLP_results["duals"],
             printlist,
             ;
             ng_neighborhoods = ng_neighborhoods,
