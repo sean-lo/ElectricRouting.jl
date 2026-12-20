@@ -1002,6 +1002,13 @@ end
 # generation converges only when pricing at π_out itself finds no column.
 # The stability center is reset at each call, since the rows of the master
 # change between calls (cuts, ng-route expansion, branching).
+#
+# If `options.stop_on_lagrangian_bound`, column generation also stops, before
+# adding the columns of the iteration, once the best Lagrangian bound of the
+# call (`CG_params["best_lagrangian_bound"]`):
+# - is within a relative 1e-6 of the LP value: it has converged
+#   (`CG_params["converged_by_lagrangian_bound"]`);
+# - is at least `cutoff`: the LP value is too (`CG_params["reached_cutoff"]`).
 function run_column_generation!(
     rmp::RestrictedMaster,
     data::EVRPData,
@@ -1012,6 +1019,7 @@ function run_column_generation!(
     ;
     ng_neighborhoods::BitMatrix,
     time_limit::Float64 = Inf,
+    cutoff::Float64 = Inf,
     on_iteration::Union{Nothing, Function} = nothing,
 )
 
@@ -1037,6 +1045,9 @@ function run_column_generation!(
     CG_params["lagrangian_bound"] = Float64[]
     CG_params["smoothing_α"] = Float64[]
     CG_params["n_mispricings"] = 0
+    CG_params["best_lagrangian_bound"] = -Inf
+    CG_params["converged_by_lagrangian_bound"] = false
+    CG_params["reached_cutoff"] = false
     CG_params["converged"] = false
     CG_params["cycled"] = false
 
@@ -1103,6 +1114,28 @@ function run_column_generation!(
         push!(CG_params["lagrangian_bound"], lagrangian_bound)
         if timed_out
             break
+        end
+        if !isnan(lagrangian_bound)
+            CG_params["best_lagrangian_bound"] = max(
+                CG_params["best_lagrangian_bound"],
+                lagrangian_bound,
+            )
+        end
+        # Stop before adding columns, so that the LP solution stays current
+        if options.stop_on_lagrangian_bound
+            objective = CGLP_results["objective"]
+            if (
+                CG_params["best_lagrangian_bound"]
+                ≥ objective - 1e-6 * max(1.0, abs(objective))
+            )
+                converged = true
+                CG_params["converged_by_lagrangian_bound"] = true
+                break
+            end
+            if CG_params["best_lagrangian_bound"] ≥ cutoff
+                CG_params["reached_cutoff"] = true
+                break
+            end
         end
         mispriced = false
         if generated_paths_count > 0
@@ -1645,13 +1678,15 @@ end
 
 Outcome of `solve_node!`:
 - `status`: 
-    - `:optimal` if column generation converged; 
+    - `:optimal` if column generation converged, or if its Lagrangian
+      bound reached the cutoff (with `options.stop_on_lagrangian_bound`);
     - `:infeasible` if it converged with an artificial column, or the slack 
       of an arc-set row or a 2-path cut, in the solution;
     - `:timed_out`; 
     - or `:errored` if the LP failed or column generation cycled;
 - `objective`, `z` (values by column id) and `paths` (support, as
-  `(value, path)`) of the last LP solved;
+  `(value, path)`) of the last LP solved; if the Lagrangian bound reached
+  the cutoff, `objective` is that bound, a lower bound on the LP value;
 - `elementary`: whether no path in `paths` visits a customer twice;
 - `n_CG_iterations`: the number of column generation iterations;
 - `n_ngroute_expansion_rounds` and `n_ngroute_entries`: the number of
@@ -1705,7 +1740,9 @@ uses_slacks(rmp::RestrictedMaster) = any(
 
 Solve the LP relaxation of the master `rmp`, with routes restricted to
 `graph`, by column generation. Repeat until a stopping rule below holds:
-1. run column generation to convergence;
+1. run column generation to convergence; with
+   `options.stop_on_lagrangian_bound`, stop if its Lagrangian bound reaches
+   `cutoff`;
 2. if `options.use_adaptive_ngroute` and a path of the LP solution has a
    cycle, grow `ng_neighborhoods` (deleting the cyclic columns) and go to 1;
 3. stop if the LP value is at least `cutoff`;
@@ -1813,6 +1850,7 @@ function solve_node!(
             ;
             ng_neighborhoods = ng_neighborhoods,
             time_limit = time_limit - (time() - start_time),
+            cutoff = cutoff,
             on_iteration = (
                 isnothing(on_iteration)
                 ? nothing
@@ -1834,6 +1872,14 @@ function solve_node!(
         lp_paths = collect_path_solution_support(lp, rmp.pool, data)
         if timed_out
             return build_node_result(:timed_out, lp["objective"], lp["z"], lp_paths)
+        end
+        # The Lagrangian bound, a lower bound on the LP value, reached the cutoff
+        if CG_params["reached_cutoff"]
+            return build_node_result(
+                :optimal,
+                CG_params["best_lagrangian_bound"],
+                lp["z"], lp_paths,
+            )
         end
         if !isnothing(on_phase)
             on_phase((;

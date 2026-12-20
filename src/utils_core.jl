@@ -549,11 +549,15 @@ of each charging station.
 `max_two_path_cuts` per round (see two_path_cuts.jl).
 
 `dual_smoothing` sets the duals at which pricing runs (see `DualSmoothing`).
+If `stop_on_lagrangian_bound`, column generation stops early once the best
+Lagrangian bound found after exact pricing is within a relative 1e-6 of the
+LP value, or reaches the cutoff it is given (see `run_column_generation!`).
 """
 Base.@kwdef struct CGOptions
     pricing_method::PricingMethod = SubpathMonodirectional()
     pricing_exploration_method::ExplorationMethod = BestFirst()
     dual_smoothing::DualSmoothing = NoSmoothing()
+    stop_on_lagrangian_bound::Bool = false
     use_pruned_graph::Bool = true
     prune_graph_outdegree_sequence::Vector{Int} = [3, 8]
     ngroute_neighborhood_size::Union{Int, Nothing} = nothing
