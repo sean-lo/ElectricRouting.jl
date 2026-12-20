@@ -2,10 +2,10 @@ using Graphs
 
 """
 Path-based labeling for nonlinear charging, after Nafstad, Desaulniers &
-Stålhane (2025): the benchmark for methods `"monodirectional"` and
-`"bidirectional"` when the charging function is a concave piecewise-linear `g`
-(`ProblemSettings{<:PiecewiseLinearIncreasingConcaveFunction}`). With
-`LinearCharging` these methods follow Desaulniers et al. (2016), in
+Stålhane (2025): the benchmark for methods `"path_monodirectional"` and
+`"path_bidirectional"` when the charging function is a concave
+piecewise-linear `g` (`ProblemSettings{<:PiecewiseLinearIncreasingConcaveFunction}`).
+With `LinearCharging` these methods follow Desaulniers et al. (2016), in
 `desaulniers_benchmark.jl`.
 
 A label carries `f`, the earliest departure time from its last node as a
@@ -448,7 +448,7 @@ function get_paths_from_negative_npath_labels(
 end
 
 """
-    solve_pricing_problem(::Monodirectional, data, graph, settings, modified_costs, λ; ...)
+    solve_pricing_problem(::PathMonodirectional, data, graph, settings, modified_costs, λ; ...)
 
 Monodirectional labeling of Nafstad et al. (2025) for nonlinear charging:
 forward labels from each start depot, extended until they reach a depot.
@@ -456,7 +456,7 @@ Returns the routes with negative reduced cost among the nondominated labels
 at the end depots.
 """
 function solve_pricing_problem(
-    ::Monodirectional,
+    ::PathMonodirectional,
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings{<:PiecewiseLinearIncreasingConcaveFunction},
@@ -713,7 +713,7 @@ function replay_npath(
 end
 
 """
-    solve_pricing_problem(::Bidirectional, data, graph, settings, modified_costs, λ; ...)
+    solve_pricing_problem(::PathBidirectional, data, graph, settings, modified_costs, λ; ...)
 
 Bidirectional labeling for nonlinear charging, as Nafstad et al. (2025) but
 with backward labels computed as forward labels of the reversed instance
@@ -727,7 +727,7 @@ earliest reversed time is at most -T/2. They are joined by
 forward by `replay_npath`, which checks its feasibility and reduced cost.
 """
 function solve_pricing_problem(
-    ::Bidirectional,
+    ::PathBidirectional,
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings{<:PiecewiseLinearIncreasingConcaveFunction},

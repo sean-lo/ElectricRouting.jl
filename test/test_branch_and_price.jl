@@ -44,7 +44,7 @@ end
 @testset "Optimum, $method, $(nonlinear ? "nonlinear" : "linear"), $(use_two_path_cuts ? "2-path" : "no 2-path"), $(use_SR3_cuts ? "SR3" : "no SR3")" for
     (method, nonlinear) in [
         (method, nonlinear)
-        for method in ["subpath", "subpath_bidirectional", "monodirectional", "bidirectional"]
+        for method in ["subpath", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
         for nonlinear in [false, true]
             if !(method == "subpath_bidirectional" && nonlinear)
     ],
@@ -76,7 +76,7 @@ end
 end
 
 @testset "Branching levels of Desaulniers et al., $method" for
-    method in ["subpath", "subpath_bidirectional", "monodirectional", "bidirectional"]
+    method in ["subpath", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
 
     r = run_branch_and_price(; method, branching_levels = DESAULNIERS_BRANCHING_LEVELS)
     @test r.status == :optimal

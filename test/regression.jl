@@ -48,7 +48,7 @@ const INSTANCES = [
     "016_08_small_01", "016_08_small_02", "016_08_small_03",
     "016_08_big_01", "016_08_big_02", "016_08_big_03",
 ]
-const METHODS = ["subpath", "subpath_bidirectional", "monodirectional", "bidirectional"]
+const METHODS = ["subpath", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
 const CHARGING = [false, true] # use_nonlinear_charging
 # Methods that support only linear charging
 const LINEAR_ONLY_METHODS = ["subpath_bidirectional"]

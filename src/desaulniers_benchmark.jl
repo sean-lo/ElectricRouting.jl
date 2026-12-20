@@ -3,10 +3,10 @@ using Graphs
 """
 Path-based labeling for linear charging, after Desaulniers, Errico, Irnich &
 Schneider (2016), Section 4.1.2 (EVRPTW with multiple partial recharges): the
-benchmark for methods `"monodirectional"` and `"bidirectional"` when charging
-is linear (`ProblemSettings{LinearCharging}`). With a concave charging
-function these methods follow Nafstad, Desaulniers & Stålhane (2025), in
-`nafstad_benchmark.jl`.
+benchmark for methods `"path_monodirectional"` and `"path_bidirectional"`
+when charging is linear (`ProblemSettings{LinearCharging}`). With a concave
+charging function these methods follow Nafstad, Desaulniers & Stålhane
+(2025), in `nafstad_benchmark.jl`.
 
 A label carries the resources T^tMin, T^tMax, T^rtMax and T^rch of the paper
 and extends them with its resource extension functions (7)
@@ -654,7 +654,7 @@ function get_paths_from_negative_bpath_labels(
 end
 
 """
-    solve_pricing_problem(::Monodirectional, data, graph, settings, modified_costs, λ; ...)
+    solve_pricing_problem(::PathMonodirectional, data, graph, settings, modified_costs, λ; ...)
 
 Monodirectional labeling of Desaulniers et al. (2016, Section 4.1.2) for
 partial recharges with linear charging: forward labels from each start depot,
@@ -662,7 +662,7 @@ extended until they reach a depot. Returns the routes with negative reduced
 cost among the nondominated labels at the end depots.
 """
 function solve_pricing_problem(
-    ::Monodirectional,
+    ::PathMonodirectional,
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings{LinearCharging},
@@ -923,7 +923,7 @@ function replay_bpath(
 end
 
 """
-    solve_pricing_problem(::Bidirectional, data, graph, settings, modified_costs, λ; ...)
+    solve_pricing_problem(::PathBidirectional, data, graph, settings, modified_costs, λ; ...)
 
 Bidirectional labeling of Desaulniers et al. (2016, Section 4.1.2) for
 partial recharges with linear charging. Forward labels from each start depot
@@ -937,7 +937,7 @@ rebuilt forward by `replay_bpath`, which checks its feasibility and reduced
 cost.
 """
 function solve_pricing_problem(
-    ::Bidirectional,
+    ::PathBidirectional,
     data::EVRPData,
     graph::EVRPGraph,
     settings::ProblemSettings{LinearCharging},
