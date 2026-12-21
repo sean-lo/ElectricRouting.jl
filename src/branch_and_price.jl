@@ -861,6 +861,99 @@ function get_integral_solution_from_column_values(
 end
 
 """
+    get_paths_by_recombining_subpaths_at_charging_stations(paths, data; max_paths = 10_000)
+
+The node sequences of the routes that join, at charging stations, the
+subpaths of the non-artificial routes in `paths` (as `(value, path)`). A
+subpath is here a node sequence from a depot or a charging station to the
+next charging station or depot. Each route starts with a subpath from a
+depot, continues with subpaths that start where the previous one ends, uses
+each subpath at most once, and ends at a depot; the routes of `paths` are
+among them. Routes are not checked for feasibility. Errors if there are more
+than `max_paths`.
+
+When the arc flows of an LP solution are integral, they fix its subpaths,
+but not how its routes join them at stations: routes that swap subpaths at
+two or more stations can have integral arc flows, while no integral solution
+uses only these routes. One that joins the same subpaths otherwise has the
+same arcs, and so the same cost.
+"""
+function get_paths_by_recombining_subpaths_at_charging_stations(
+    paths::Vector{Tuple{Float64, Path}},
+    data::EVRPData,
+    ;
+    max_paths::Int = 10_000,
+)
+    # Add to `recombined_paths` every route that extends `nodes` with
+    # subpaths not in `used`, up to a depot
+    function extend_with_subpaths!(
+        nodes::Vector{Int},
+        used::BitVector,
+    )
+        if nodes[end] in data.N_depots
+            push!(recombined_paths, copy(nodes))
+            if length(recombined_paths) > max_paths
+                error(
+                    "More than $max_paths routes join the subpaths "
+                    * "of the LP solution at charging stations."
+                )
+            end
+            return
+        end
+        for k in get(subpath_ids_from_node, nodes[end], Int[])
+            if used[k]
+                continue
+            end
+            used[k] = true
+            n_nodes = length(nodes)
+            append!(nodes, subpaths[k][2:end])
+            extend_with_subpaths!(nodes, used)
+            resize!(nodes, n_nodes)
+            used[k] = false
+        end
+        return
+    end
+
+    subpaths = Vector{Int}[]
+    for (_, p) in paths
+        if (
+            p.artificial
+            || all(i == j for (i, j) in p.arcs)
+        )
+            continue
+        end
+        nodes = vcat(p.arcs[1][1], [j for (_, j) in p.arcs])
+        start = 1
+        for k in 2:length(nodes)
+            if (
+                nodes[k] in data.N_charging
+                || nodes[k] in data.N_depots
+            )
+                push!(subpaths, nodes[start:k])
+                start = k
+            end
+        end
+    end
+    unique!(subpaths)
+
+    subpath_ids_from_node = Dict{Int, Vector{Int}}()
+    for (k, s) in enumerate(subpaths)
+        push!(get!(subpath_ids_from_node, s[1], Int[]), k)
+    end
+
+    recombined_paths = Vector{Int}[]
+    for (k, s) in enumerate(subpaths)
+        if !(s[1] in data.N_depots)
+            continue
+        end
+        used = falses(length(subpaths))
+        used[k] = true
+        extend_with_subpaths!(copy(s), used)
+    end
+    return unique(recombined_paths)
+end
+
+"""
     solve_integer_master_excluding_columns!(rmp, ids; time_limit = Inf, cutoff = Inf)
 
 Solve the master as an IP with the columns `ids` excluded (upper bound 0),
@@ -1256,14 +1349,46 @@ function branch_and_price(
             )
             if isnothing(candidate)
                 # Integral routes used, station visits and arc flows. If the
-                # values are fractional, routes with the same arcs share them:
-                # an IP over these routes has the same value.
+                # values are fractional, the routes of the LP solution share
+                # its subpaths between charging stations and depots, but may
+                # join them otherwise at stations. The feasible routes that
+                # join them otherwise are added: an IP over all these routes
+                # has the same value.
                 z_values = result.z
                 if !all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
+                    recombined_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+                    for nodes in get_paths_by_recombining_subpaths_at_charging_stations(
+                        result.paths, data,
+                    )
+                        arcs = [(nodes[k-1], nodes[k]) for k in 2:length(nodes)]
+                        if !isnothing(find_active_column_id_with_arcs(pool, arcs))
+                            continue
+                        end
+                        (feasible, _) = check_node_sequence_feasibility(
+                            nodes, data,
+                            ;
+                            use_load = settings.use_load,
+                            use_time_windows = settings.use_time_windows,
+                            charging_function = settings.charging_function,
+                        )
+                        if !feasible
+                            continue
+                        end
+                        p = convert_node_sequence_to_path(nodes, data, settings)
+                        add_path_to_generated_paths!(
+                            recombined_paths,
+                            Float64(compute_path_cost(data, p)), p,
+                        )
+                    end
+                    add_paths_to_master!(rmp, recombined_paths, data)
+                    # Columns added since the LP was solved are not excluded
                     unused = [
                         id
                         for id in get_active_column_ids(pool)
-                            if result.z[id] ≤ 1e-6
+                            if (
+                                id ≤ length(result.z)
+                                && result.z[id] ≤ 1e-6
+                            )
                     ]
                     z_values = solve_integer_master_excluding_columns!(
                         rmp, unused,
@@ -1280,7 +1405,8 @@ function branch_and_price(
                     error(
                         "Node $(node.id): integral routes used, station visits "
                         * "and arc flows, but no integral solution of the same "
-                        * "value was found."
+                        * "value was found, even with the routes that join the "
+                        * "subpaths of the LP solution otherwise."
                     )
                 end
                 improved = update_incumbent!(z_values)
@@ -1290,7 +1416,9 @@ function branch_and_price(
                 if abs(cost - result.objective) > 1e-6 * max(1.0, abs(cost))
                     error(
                         "Node $(node.id): integral solution of cost $cost "
-                        * "differs from the LP value $(result.objective)."
+                        * "differs from the LP value $(result.objective), "
+                        * "even with the routes that join the subpaths of the "
+                        * "LP solution otherwise."
                     )
                 end
                 branched_on = "integral"

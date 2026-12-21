@@ -17,7 +17,9 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     arcs_out_of_depots, arcs_out_of_depot, arcs_into_depot, arcs_into_charging_station,
     compute_arc_flows, path_uses_any_arc_from,
     BPNode, activate_node_in_master!, check_master_matches_node, solve_node!, get_active_column_ids,
-    max_feasible_route_load, min_routes_by_load
+    max_feasible_route_load, min_routes_by_load,
+    get_paths_by_recombining_subpaths_at_charging_stations,
+    convert_node_sequence_to_path, check_node_sequence_feasibility
 using JuMP: has_upper_bound
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
@@ -125,6 +127,55 @@ end
     @test_throws ArgumentError select_branching_decisions(fractional_routes, data; levels = [:routes, :arc_flow])
     @test_throws ArgumentError select_branching_decisions(fractional_routes, data; levels = [:arc_flow, :arc_flow])
     @test_throws ArgumentError select_branching_decisions(fractional_routes, data; levels = [:routes_used, :station_visits])
+end
+
+@testset "Recombining subpaths at charging stations" begin
+    # The root LP solution of 040_20_small_01 (path_monodirectional, 6
+    # vehicles): 4 routes at 0.5 that swap subpaths at stations 51 and 52.
+    # Their arc flows are integral, but no 2 of them cover each customer once.
+    rec_data = read_evrptw_instance(
+        "040_20_small_01", 1;
+        n_vehicles = 6,
+        multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
+    )
+    rec_settings = ProblemSettings(use_load = true, use_time_windows = true)
+    A = [41, 1, 49, 22, 2, 56, 6, 26, 51]
+    B = [41, 21, 45, 5, 25, 51]
+    C = [51, 10, 30, 52]
+    D = [51, 29, 9, 52]
+    E = [52, 34, 59, 18, 38, 54, 42]
+    F = [52, 13, 33, 14, 53, 37, 17, 42]
+    join_subpaths(s1::Vector{Int}, s2::Vector{Int}, s3::Vector{Int}) = vcat(s1, s2[2:end], s3[2:end])
+    lp_routes = [
+        join_subpaths(A, C, E),
+        join_subpaths(B, D, E),
+        join_subpaths(A, D, F),
+        join_subpaths(B, C, F),
+    ]
+    lp_paths = [
+        (0.5, convert_node_sequence_to_path(nodes, rec_data, rec_settings))
+        for nodes in lp_routes
+    ]
+    @test isnothing(select_branching_decisions(lp_paths, rec_data))
+
+    recombined = get_paths_by_recombining_subpaths_at_charging_stations(lp_paths, rec_data)
+    expected = [
+        join_subpaths(s1, s2, s3)
+        for s1 in (A, B), s2 in (C, D), s3 in (E, F)
+    ]
+    @test Set(recombined) == Set(expected)
+    feasible = Set(
+        nodes
+        for nodes in recombined
+            if check_node_sequence_feasibility(
+                nodes, rec_data;
+                use_load = true, use_time_windows = true,
+            )[1]
+    )
+    # ACF exceeds the load capacity; ADE and BCF together cover each customer once
+    @test !(join_subpaths(A, C, F) in feasible)
+    @test join_subpaths(A, D, E) in feasible
+    @test join_subpaths(B, C, F) in feasible
 end
 
 @testset "Load bound on routes" begin
