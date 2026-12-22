@@ -759,17 +759,23 @@ function solve_master_linear_relaxation!(
     mp_solution_start_time = time()
     @suppress optimize!(model)
     mp_solution_end_time = time()
-    if JuMP.termination_status(model) in [
-        JuMP.INFEASIBLE,
-        JuMP.INFEASIBLE_OR_UNBOUNDED,
-        JuMP.TIME_LIMIT,
-        JuMP.MEMORY_LIMIT,
-    ]
+    # Any status without both a primal and a dual solution
+    # (e.g. NUMERICAL_ERROR, not only INFEASIBLE or TIME_LIMIT)
+    # leaves no objective value or duals to read.
+    if (
+        JuMP.primal_status(model) != JuMP.FEASIBLE_POINT
+        || JuMP.dual_status(model) != JuMP.FEASIBLE_POINT
+    )
         CGLP_results = Dict(
             "errored" => true,
             "artificial" => false,
         )
-        add_message!(printlist, "CGLP model errored.\n", verbose)
+        # Printed even when not verbose, so that the status reaches the job's log
+        add_message!(
+            printlist,
+            "CGLP model errored: termination status $(JuMP.termination_status(model)).\n",
+            true,
+        )
         return CGLP_results
     end
     CGLP_results = Dict(
