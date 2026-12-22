@@ -576,7 +576,7 @@ end
 function compute_subpath_cost(
     data::EVRPData,
     s::Subpath,
-    M::Int = Int(1e10),
+    M::Int = Int(1e7),
     ;
 )
     if s.artificial 
@@ -594,7 +594,7 @@ end
 function compute_path_cost(
     data::EVRPData,
     p::Path,
-    M::Int = Int(1e10),
+    M::Int = Int(1e7),
     ;
     verbose::Bool = false,
 )

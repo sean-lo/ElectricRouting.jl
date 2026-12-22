@@ -177,7 +177,7 @@ Objective coefficient of the slack of an arc-set row: the cost of an
 artificial column, so that slacks, like artificial columns, are used only
 when the master is otherwise infeasible.
 """
-const ARC_SET_SLACK_COST = 1e10
+const ARC_SET_SLACK_COST = 1e7
 
 """
     RestrictedMaster
@@ -1150,7 +1150,7 @@ function run_column_generation!(
         # Move the stability center: Neame to the point priced at, Wentges
         # to it only if exact pricing gave it a better Lagrangian bound.
         # While artificial columns are in the LP solution, the duals are of
-        # the order of their cost (1e10) and would make a poor center, so
+        # the order of their cost (1e7) and would make a poor center, so
         # smoothing starts once there are none.
         if (
             smoothing isa NeameSmoothing

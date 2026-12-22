@@ -1014,7 +1014,7 @@ function solve_pricing_problem(
     negative_path_labels = Tuple{Float64, BPathLabel}[]
     for (cost, nodes) in routes
         p = replay_bpath(nodes, data, modified_costs, settings, ng_neighborhoods, cuts)
-        # Duals can reach the artificial cost (1e10), and then arc costs that
+        # Duals can reach the artificial cost (1e7), and then arc costs that
         # cancel leave rounding errors in the two sums well above 1e-6.
         arc_cost_scale = sum(
             abs(modified_costs[nodes[k], nodes[k+1]])
