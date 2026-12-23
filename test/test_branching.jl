@@ -350,16 +350,17 @@ end
     root_ng = copy(root.ng_neighborhoods)
     root_result = solve_node!(rmp, data, graph, settings, options, root_ng; max_SR3_rounds = 2)
     @test root_result.status == :optimal && root_result.elementary
-    # The labeling generates only routes allowed by the neighborhoods, and
-    # growing them deletes the columns they no longer allow
-    @test all(
-        check_node_sequence_is_ngroute_feasible(
-            get_nodes(pool.columns[id].path),
-            root_ng,
-        )
-        for id in get_active_column_ids(pool)
-            if !pool.columns[id].path.artificial
+    @test root_result.n_ngroute_expansion_rounds > 0
+    # Growing the neighborhoods deletes no column, but bars those they no
+    # longer allow: the master is that of the root with its grown
+    # neighborhoods
+    @test !any(pool.removed)
+    @test check_master_matches_node(
+        rmp,
+        BPNode(1, 0, 0, BranchingDecision[], Set(keys(rmp.SR3_constraints)), root_ng, -Inf),
+        data,
     )
+    @test n_fixed() > 0
     root_cuts = Set(keys(rmp.SR3_constraints))
     @test !isempty(root_cuts)
     (le, ge) = select_branching_decisions(root_result.paths, data; levels = DESAULNIERS_BRANCHING_LEVELS)

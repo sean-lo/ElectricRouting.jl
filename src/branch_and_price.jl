@@ -1027,9 +1027,11 @@ cuts are added while any is violated (if `use_two_path_cuts`), then a capped
 number of SR3 cut rounds is added. The 2-path cuts are shared by all nodes
 and only grow; a node inherits its parent's SR3 cuts and ng-neighborhoods,
 and grows its own copy of the neighborhoods, so that entries added at a node
-reach only its descendants. Columns generated at other nodes whose routes
-the node's neighborhoods do not allow are barred at the node (see
-`activate_node_in_master!`). With `use_load`, if a solution needs at least
+reach only its descendants. Columns whose routes the node's neighborhoods do
+not allow, whether generated at other nodes or ruled out as the node grows
+its neighborhoods, are barred at the node with an upper bound of 0 (see
+`activate_node_in_master!` and `solve_node!`), and kept for the nodes whose
+neighborhoods allow them. With `use_load`, if a solution needs at least
 L ≥ 2 routes by load ([`min_routes_by_load`](@ref)), the root starts with
 the decision `routes_used ≥ L`, which all nodes inherit: it tightens the LP,
 and no node is created with fewer routes, which would be infeasible but slow

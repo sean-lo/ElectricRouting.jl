@@ -1572,12 +1572,17 @@ function add_SR3_constraints_to_master!(
 end
 
 """
-    expand_ngroute_neighborhoods!(rmp, ng_neighborhoods, lp_paths, data)
+    expand_ngroute_neighborhoods!(rmp, ng_neighborhoods, lp_paths, data;
+        bound_disallowed_columns_to_zero = false)
 
 Look for customers visited more than once by the paths `lp_paths` of an LP
-solution. If there are any, delete the columns with the cycles found from
-`rmp`, and add the nodes of each cycle to the ng-neighborhood of its
-customer. Return whether a cycle was found and the number of
+solution. If there are any, add the nodes of each cycle to the
+ng-neighborhood of its customer, and delete the columns with the cycles
+found from `rmp`. With `bound_disallowed_columns_to_zero`, instead keep
+every column and set an upper bound of 0 on those, other than artificial
+ones, whose routes the grown neighborhoods do not allow: in
+branch-and-price, the column pool is shared by nodes whose neighborhoods may
+still allow them. Return whether a cycle was found and the number of
 neighborhood entries added.
 """
 function expand_ngroute_neighborhoods!(
@@ -1585,16 +1590,30 @@ function expand_ngroute_neighborhoods!(
     ng_neighborhoods::BitMatrix,
     lp_paths::Vector{Tuple{Float64, Path}},
     data::EVRPData,
+    ;
+    bound_disallowed_columns_to_zero::Bool = false,
 )
     cycles_lookup = detect_cycles_in_path_solution([p for (_, p) in lp_paths])
     if isempty(cycles_lookup)
         return (false, 0)
     end
-    delete_paths_with_found_cycles_from_model!(rmp, cycles_lookup, data)
     entries_changed = modify_ng_neighborhoods_with_found_cycles!(
         ng_neighborhoods,
         cycles_lookup,
     )
+    if bound_disallowed_columns_to_zero
+        for id in get_active_column_ids(rmp.pool)
+            p = rmp.pool.columns[id].path
+            if (
+                !p.artificial
+                && !check_node_sequence_is_ngroute_feasible(get_nodes(p), ng_neighborhoods)
+            )
+                set_upper_bound(rmp.z[id], 0.0)
+            end
+        end
+    else
+        delete_paths_with_found_cycles_from_model!(rmp, cycles_lookup, data)
+    end
     return (true, entries_changed)
 end
 
@@ -1750,7 +1769,8 @@ Solve the LP relaxation of the master `rmp`, with routes restricted to
    `options.stop_on_lagrangian_bound`, stop if its Lagrangian bound reaches
    `cutoff`;
 2. if `options.use_adaptive_ngroute` and a path of the LP solution has a
-   cycle, grow `ng_neighborhoods` (deleting the cyclic columns) and go to 1;
+   cycle, grow `ng_neighborhoods`, set an upper bound of 0 on the columns
+   they no longer allow (the columns are kept, for other nodes), and go to 1;
 3. stop if the LP value is at least `cutoff`;
 4. if `options.use_two_path_cuts`, add at most `options.max_two_path_cuts`
    violated 2-path cuts; if there are any, go to 1;
@@ -1908,6 +1928,8 @@ function solve_node!(
                 ng_neighborhoods,
                 lp_paths,
                 data,
+                ;
+                bound_disallowed_columns_to_zero = true,
             )
             if found_cycles
                 n_ngroute_expansion_rounds += 1
