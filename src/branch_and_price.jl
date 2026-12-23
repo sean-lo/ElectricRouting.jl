@@ -330,8 +330,8 @@ function select_branching_decisions(
 end
 
 """
-    BPNode(id, parent_id, depth, decisions, SR3_cuts, lower_bound,
-        inherited_solution = [])
+    BPNode(id, parent_id, depth, decisions, SR3_cuts, ng_neighborhoods,
+        lower_bound, inherited_solution = [])
 
 A node of the branch-and-price tree:
 - its id and its parent's id (0 for the root), and its depth;
@@ -339,6 +339,9 @@ A node of the branch-and-price tree:
   those the root starts with (see `branch_and_price`);
 - `SR3_cuts`: the SR3 cuts it starts with, those of its parent at the end of
   the parent's solve;
+- `ng_neighborhoods`: the ng-neighborhoods it starts with, those of its
+  parent at the end of the parent's solve. They are not modified: the node
+  grows a copy of them when it is solved;
 - `lower_bound`: a lower bound on its LP value, its parent's LP value until
   it is solved;
 - `inherited_solution`: a solution, as `(value, path)`, that fits its parent
@@ -351,6 +354,7 @@ struct BPNode
     depth::Int
     decisions::Vector{BranchingDecision}
     SR3_cuts::Set{NTuple{3, Int}}
+    ng_neighborhoods::BitMatrix
     lower_bound::Float64
     inherited_solution::Vector{Tuple{Float64, Path}}
 end
@@ -361,9 +365,10 @@ BPNode(
     depth::Int,
     decisions::Vector{BranchingDecision},
     SR3_cuts::Set{NTuple{3, Int}},
+    ng_neighborhoods::BitMatrix,
     lower_bound::Float64,
 ) = BPNode(
-    id, parent_id, depth, decisions, SR3_cuts, lower_bound,
+    id, parent_id, depth, decisions, SR3_cuts, ng_neighborhoods, lower_bound,
     Tuple{Float64, Path}[],
 )
 
@@ -385,14 +390,38 @@ function node_branching_constraints(node::BPNode, data::EVRPData)
 end
 
 """
+    check_path_is_excluded_at_node(p, removed_arcs, ng_neighborhoods)
+
+Whether the column of `p` is barred at a node with removed arcs
+`removed_arcs` and ng-neighborhoods `ng_neighborhoods`: `p` is not
+artificial, and it uses a removed arc or the neighborhoods do not allow its
+route. Such a column was generated at another node, whose pricing it fits.
+"""
+function check_path_is_excluded_at_node(
+    p::Path,
+    removed_arcs::Set{Tuple{Int, Int}},
+    ng_neighborhoods::BitMatrix,
+)
+    if p.artificial
+        return false
+    end
+    return (
+        path_uses_any_arc_from(p, removed_arcs)
+        || !check_node_sequence_is_ngroute_feasible(get_nodes(p), ng_neighborhoods)
+    )
+end
+
+"""
     activate_node_in_master!(rmp, node, root_graph, data)
 
 Make the master `rmp` the master of `node`, whatever node it was before:
 - add and remove arc-set rows so that it has exactly `node`'s rows;
 - add and remove SR3 rows so that it has exactly `node.SR3_cuts`;
 - keep all its 2-path cut rows: they are valid at every node;
-- set an upper bound of 0 on the columns that use an arc removed at `node`,
-  and remove it from the others. Artificial columns keep no bound.
+- set an upper bound of 0 on the columns barred at `node`, those that use an
+  arc removed at `node` or whose route `node.ng_neighborhoods` do not allow,
+  and remove it from the others (see `check_path_is_excluded_at_node`).
+  Artificial columns keep no bound.
 Return the graph of `node`.
 """
 function activate_node_in_master!(
@@ -419,10 +448,7 @@ function activate_node_in_master!(
     for id in get_active_column_ids(rmp.pool)
         p = rmp.pool.columns[id].path
         z = rmp.z[id]
-        if (
-            !p.artificial
-            && path_uses_any_arc_from(p, removed_arcs)
-        )
+        if check_path_is_excluded_at_node(p, removed_arcs, node.ng_neighborhoods)
             set_upper_bound(z, 0.0)
         elseif has_upper_bound(z)
             delete_upper_bound(z)
@@ -438,7 +464,7 @@ end
 Whether the master `rmp` is the master of `node`, as
 `activate_node_in_master!` makes it: the same arc-set rows and SR3 rows
 (2-path cut rows are shared by all nodes), and an upper bound of 0 on
-exactly the non-artificial columns that use a removed arc.
+exactly the columns barred at `node` (see `check_path_is_excluded_at_node`).
 """
 function check_master_matches_node(rmp::RestrictedMaster, node::BPNode, data::EVRPData)
     (rows, removed_arcs) = node_branching_constraints(node, data)
@@ -455,9 +481,9 @@ function check_master_matches_node(rmp::RestrictedMaster, node::BPNode, data::EV
             has_upper_bound(z)
             && upper_bound(z) == 0.0
         )
-        should_be_fixed = (
-            !p.artificial
-            && path_uses_any_arc_from(p, removed_arcs)
+        should_be_fixed = check_path_is_excluded_at_node(
+            p,
+            removed_arcs, node.ng_neighborhoods,
         )
         if fixed != should_be_fixed
             return false
@@ -526,7 +552,8 @@ Outcome of `branch_and_price`:
 - `upper_bound` (its cost, `Inf` if none), `lower_bound` and the relative
   `gap` between them;
 - `n_nodes` (nodes solved), `n_open` (nodes left), `time_taken`;
-- `ng_neighborhoods` at the end;
+- `ng_neighborhoods`: those of the root at the end of its solve (each node
+  has its own, see `BPNode`);
 - `node_log`: one entry per node solved, with the counts and times of its
   `NodeResult` (`n_CG_iterations` to `path_labels_time`, and `time_taken`);
   `improved_incumbent` says whether the node lowered the upper bound,
@@ -997,14 +1024,17 @@ Solve the EVRP exactly by branch-and-price on the path formulation. Each
 node solves its LP relaxation by column generation (`solve_node!`):
 ng-routes are tightened until the LP solution is elementary, then 2-path
 cuts are added while any is violated (if `use_two_path_cuts`), then a capped
-number of SR3 cut rounds is added. The ng-neighborhoods and the 2-path cuts
-are shared by all nodes and only grow; a node inherits its parent's SR3
-cuts. With `use_load`, if a solution needs at least L ≥ 2 routes by load
-([`min_routes_by_load`](@ref)), the root starts with the decision
-`routes_used ≥ L`, which all nodes inherit: it tightens the LP, and no node
-is created with fewer routes, which would be infeasible but slow to prove so
-by column generation. Nodes are explored best-first (lowest bound, then
-deepest). A fractional node is branched on with
+number of SR3 cut rounds is added. The 2-path cuts are shared by all nodes
+and only grow; a node inherits its parent's SR3 cuts and ng-neighborhoods,
+and grows its own copy of the neighborhoods, so that entries added at a node
+reach only its descendants. Columns generated at other nodes whose routes
+the node's neighborhoods do not allow are barred at the node (see
+`activate_node_in_master!`). With `use_load`, if a solution needs at least
+L ≥ 2 routes by load ([`min_routes_by_load`](@ref)), the root starts with
+the decision `routes_used ≥ L`, which all nodes inherit: it tightens the LP,
+and no node is created with fewer routes, which would be infeasible but slow
+to prove so by column generation. Nodes are explored best-first (lowest
+bound, then deepest). A fractional node is branched on with
 `select_branching_decisions`, over the levels `branching_levels` (station
 visits, then arc flows, by default). With `use_insertion_heuristic`, a node
 that no known solution fits first runs the insertion heuristic, which gives
@@ -1171,7 +1201,7 @@ function branch_and_price(
         verbose = verbose,
     )
     check_branching_levels(bp_options.branching_levels)
-    ng_neighborhoods = (
+    root_ng_neighborhoods = (
         isnothing(ng_neighborhoods)
         ? compute_ngroute_neighborhoods(data, options)
         : copy(ng_neighborhoods)
@@ -1195,7 +1225,11 @@ function branch_and_price(
             BranchingDecision(:routes_used, arcs_out_of_depots(data), :ge, L),
         )
     end
-    open_nodes = [BPNode(1, 0, 0, root_decisions, Set{NTuple{3, Int}}(), -Inf)]
+    open_nodes = [BPNode(
+        1, 0, 0,
+        root_decisions, Set{NTuple{3, Int}}(), root_ng_neighborhoods,
+        -Inf,
+    )]
     n_nodes = 0
     n_created = 1
     last_ip_heuristic_node = 0  # value of `n_nodes` when the IP heuristic last ran
@@ -1293,8 +1327,11 @@ function branch_and_price(
             length(open_nodes),
         )
         last_status_time[] = -Inf
+        # Grown by the solve; `node` keeps those it started with, in case it
+        # is put back in `open_nodes`
+        node_ng_neighborhoods = copy(node.ng_neighborhoods)
         result = solve_node!(
-            rmp, data, g, settings, options, ng_neighborhoods,
+            rmp, data, g, settings, options, node_ng_neighborhoods,
             ;
             max_SR3_rounds = (
                 node.depth == 0
@@ -1320,6 +1357,9 @@ function branch_and_price(
             ),
         )
         n_nodes += 1
+        if node.depth == 0
+            root_ng_neighborhoods = node_ng_neighborhoods
+        end
 
         children = BPNode[]
         branched_on = ""
@@ -1456,11 +1496,14 @@ function branch_and_price(
                 end
                 if !node_can_be_pruned(result.objective, upper_bound)
                     cuts = Set(keys(rmp.SR3_constraints))
+                    # The children share `node_ng_neighborhoods`: each node
+                    # grows a copy of the neighborhoods it starts with
                     for decision in candidate
                         n_created += 1
                         push!(children, BPNode(
                             n_created, node.id, node.depth + 1,
-                            vcat(node.decisions, decision), cuts, result.objective,
+                            vcat(node.decisions, decision), cuts, node_ng_neighborhoods,
+                            result.objective,
                             node_fitting_solution,
                         ))
                     end
@@ -1541,7 +1584,7 @@ function branch_and_price(
     bp_result = BPResult(
         status, incumbent, upper_bound, lower_bound, gap,
         n_nodes, length(open_nodes), time() - start_time,
-        ng_neighborhoods, node_log,
+        root_ng_neighborhoods, node_log,
     )
     if bp_options.verbose ≥ 1
         println()

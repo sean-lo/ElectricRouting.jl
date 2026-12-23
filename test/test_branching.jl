@@ -342,17 +342,20 @@ end
     rmp = build_restricted_master(data, pool; Env = GRB_ENV)
     n_fixed() = count(has_upper_bound(rmp.z[id]) for id in get_active_column_ids(pool))
 
-    # Root, then its children, solved with at most 2 rounds of cuts each
-    root = BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), -Inf)
+    # Root, then its children, solved with at most 2 rounds of cuts each. As
+    # in `branch_and_price`, each node grows a copy of the neighborhoods it
+    # starts with, and its children start with the copy
+    root = BPNode(1, 0, 0, BranchingDecision[], Set{NTuple{3, Int}}(), ng_neighborhoods, -Inf)
     @test activate_node_in_master!(rmp, root, graph, data) === graph
-    root_result = solve_node!(rmp, data, graph, settings, options, ng_neighborhoods; max_SR3_rounds = 2)
+    root_ng = copy(root.ng_neighborhoods)
+    root_result = solve_node!(rmp, data, graph, settings, options, root_ng; max_SR3_rounds = 2)
     @test root_result.status == :optimal && root_result.elementary
     # The labeling generates only routes allowed by the neighborhoods, and
     # growing them deletes the columns they no longer allow
     @test all(
         check_node_sequence_is_ngroute_feasible(
             get_nodes(pool.columns[id].path),
-            ng_neighborhoods,
+            root_ng,
         )
         for id in get_active_column_ids(pool)
             if !pool.columns[id].path.artificial
@@ -361,17 +364,19 @@ end
     @test !isempty(root_cuts)
     (le, ge) = select_branching_decisions(root_result.paths, data; levels = DESAULNIERS_BRANCHING_LEVELS)
     @test le.level == :routes_used
-    left = BPNode(2, 1, 1, [le], root_cuts, root_result.objective)
-    right = BPNode(3, 1, 1, [ge], root_cuts, root_result.objective)
+    @test root_ng != root.ng_neighborhoods
+    left = BPNode(2, 1, 1, [le], root_cuts, root_ng, root_result.objective)
+    right = BPNode(3, 1, 1, [ge], root_cuts, root_ng, root_result.objective)
 
     # The left child (fewer routes) is infeasible on this instance
     g = activate_node_in_master!(rmp, left, graph, data)
     @test check_master_matches_node(rmp, left, data)
-    @test solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 2).status == :infeasible
+    @test solve_node!(rmp, data, g, settings, options, copy(left.ng_neighborhoods); max_SR3_rounds = 2).status == :infeasible
 
     g = activate_node_in_master!(rmp, right, graph, data)
     @test check_master_matches_node(rmp, right, data)
-    right_result = solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 2)
+    right_ng = copy(right.ng_neighborhoods)
+    right_result = solve_node!(rmp, data, g, settings, options, right_ng; max_SR3_rounds = 2)
     @test right_result.status == :optimal
     @test right_result.objective ≥ root_result.objective - 1e-6
     right_cuts = Set(keys(rmp.SR3_constraints))
@@ -389,7 +394,7 @@ end
         BranchingDecision(:station_visits, arcs_into_charging_station(unvisited, data), :le, 0),
         BranchingDecision(:arc_flow, [customer_arc], :ge, 1),
         BranchingDecision(:arc_flow, [station_arc], :ge, 1),
-    ], right_cuts, right_result.objective)
+    ], right_cuts, right_ng, right_result.objective)
 
     for node in [left, deep, root, deep, right, root]
         g = activate_node_in_master!(rmp, node, graph, data)
@@ -398,7 +403,18 @@ end
         @test length(rmp.arc_set_rows) == length(rows)
         @test g.A == setdiff(graph.A, removed_arcs)
         if node === root
-            @test n_fixed() == 0 && isempty(rmp.SR3_constraints)
+            # No arc is removed at the root: the columns barred there are
+            # those generated after its neighborhoods grew, which its
+            # starting neighborhoods do not allow
+            @test isempty(rmp.SR3_constraints)
+            @test n_fixed() == count(
+                !check_node_sequence_is_ngroute_feasible(
+                    get_nodes(pool.columns[id].path),
+                    root.ng_neighborhoods,
+                )
+                for id in get_active_column_ids(pool)
+                    if !pool.columns[id].path.artificial
+            )
         end
         if node === deep
             @test length(rows) == 2
@@ -411,9 +427,36 @@ end
     # its LP value is at least its parent's
     g = activate_node_in_master!(rmp, deep, graph, data)
     n_columns = length(pool.columns)
-    deep_result = solve_node!(rmp, data, g, settings, options, ng_neighborhoods; max_SR3_rounds = 0)
+    deep_result = solve_node!(rmp, data, g, settings, options, copy(deep.ng_neighborhoods); max_SR3_rounds = 0)
     @test deep_result.status == :optimal
     (_, removed_arcs) = ElectricRouting.node_branching_constraints(deep, data)
     @test !any(path_uses_any_arc_from(pool.columns[id].path, removed_arcs) for id in n_columns+1:length(pool.columns))
     @test deep_result.objective ≥ right_result.objective - 1e-6
+
+    # A child of the root whose neighborhoods contain every customer, so that
+    # they allow no route visiting a customer twice: every cyclic column is
+    # barred there, and no other, and its LP solution is elementary without
+    # growing them
+    elementary_ng = copy(root_ng)
+    elementary_ng[data.N_customers, :] .= true
+    elementary = BPNode(5, 1, 1, BranchingDecision[], root_cuts, elementary_ng, root_result.objective)
+    activate_node_in_master!(rmp, elementary, graph, data)
+    @test check_master_matches_node(rmp, elementary, data)
+    cyclic = [
+        id
+        for id in get_active_column_ids(pool)
+            if any(>(1), pool.columns[id].path.served)
+    ]
+    @test !isempty(cyclic)
+    @test all(has_upper_bound(rmp.z[id]) for id in cyclic)
+    @test n_fixed() == length(cyclic)
+    elementary_result = solve_node!(
+        rmp, data, graph, settings, options, copy(elementary_ng),
+        ;
+        max_SR3_rounds = 0,
+    )
+    @test elementary_result.status == :optimal
+    @test elementary_result.elementary
+    @test elementary_result.n_ngroute_expansion_rounds == 0
+    @test elementary_result.objective ≥ root_result.objective - 1e-6
 end
