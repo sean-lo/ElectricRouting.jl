@@ -19,7 +19,8 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     BPNode, activate_node_in_master!, check_master_matches_node, solve_node!, get_active_column_ids,
     max_feasible_route_load, min_routes_by_load,
     get_paths_by_recombining_subpaths_at_charging_stations,
-    convert_node_sequence_to_path, check_node_sequence_feasibility
+    convert_node_sequence_to_path, check_node_sequence_feasibility,
+    check_node_sequence_is_ngroute_feasible, get_nodes
 using JuMP: has_upper_bound
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
@@ -314,6 +315,20 @@ end
     @test !any(path_uses_any_arc_from(p, removed) for p in generated)
 end
 
+@testset "ng-route feasibility of a node sequence" begin
+    ng = falses(data.n_nodes, data.n_nodes)
+    @test check_node_sequence_is_ngroute_feasible([d, d], ng)
+    @test check_node_sequence_is_ngroute_feasible([d, c1, c2, c1, d], ng)
+    # c1 in the neighborhood of c2: c2 remembers c1
+    ng[c1, c2] = true
+    @test !check_node_sequence_is_ngroute_feasible([d, c1, c2, c1, d], ng)
+    @test check_node_sequence_is_ngroute_feasible([d, c1, c3, c2, c1, d], ng)
+    # The station forgets c1, unless c1 is also in its neighborhood
+    @test check_node_sequence_is_ngroute_feasible([d, c1, s, c2, c1, d], ng)
+    ng[c1, s] = true
+    @test !check_node_sequence_is_ngroute_feasible([d, c1, s, c2, c1, d], ng)
+end
+
 @testset "Node activation" begin
     settings = ProblemSettings(use_load = true, use_time_windows = true)
     options = CGOptions(pricing_method = SubpathMonodirectional(), ngroute_neighborhood_size = 5, verbose = false)
@@ -332,6 +347,16 @@ end
     @test activate_node_in_master!(rmp, root, graph, data) === graph
     root_result = solve_node!(rmp, data, graph, settings, options, ng_neighborhoods; max_SR3_rounds = 2)
     @test root_result.status == :optimal && root_result.elementary
+    # The labeling generates only routes allowed by the neighborhoods, and
+    # growing them deletes the columns they no longer allow
+    @test all(
+        check_node_sequence_is_ngroute_feasible(
+            get_nodes(pool.columns[id].path),
+            ng_neighborhoods,
+        )
+        for id in get_active_column_ids(pool)
+            if !pool.columns[id].path.artificial
+    )
     root_cuts = Set(keys(rmp.SR3_constraints))
     @test !isempty(root_cuts)
     (le, ge) = select_branching_decisions(root_result.paths, data; levels = DESAULNIERS_BRANCHING_LEVELS)

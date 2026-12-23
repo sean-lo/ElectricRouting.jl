@@ -83,6 +83,34 @@ function compute_ngroute_neighborhoods(data::EVRPData, options::CGOptions)
     )
 end
 
+"""
+    check_node_sequence_is_ngroute_feasible(nodes, ng_neighborhoods)
+
+Whether labeling with `ng_neighborhoods` allows the route through `nodes`:
+when the route reaches a node, the node is not in the ng-route memory. The
+memory starts as the first node; on reaching node `j`, it keeps only the
+nodes in the ng-neighborhood of `j`, then adds `j`. A node repeated
+consecutively, as in an empty route `[d, d]`, is reached only once.
+"""
+function check_node_sequence_is_ngroute_feasible(
+    nodes::Vector{Int},
+    ng_neighborhoods::BitMatrix,
+)
+    memory = falses(size(ng_neighborhoods, 1))
+    memory[nodes[1]] = true
+    for (i, j) in zip(nodes[1:end-1], nodes[2:end])
+        if i == j
+            continue
+        end
+        if memory[j]
+            return false
+        end
+        memory .&= view(ng_neighborhoods, :, j)
+        memory[j] = true
+    end
+    return true
+end
+
 function update_ngroute_fset!(
     l::Label,
     next_node::Int,
