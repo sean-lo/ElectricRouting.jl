@@ -99,7 +99,7 @@ end
 end
 
 @testset "Insertion heuristic" begin
-    r = run_branch_and_price(; method = "subpath_monodirectional")
+    r = run_branch_and_price(; method = "subpath_monodirectional", use_insertion_heuristic = true)
     root = r.node_log[1]
     # The root has no known solution, so it runs the heuristic, before any IP
     @test root.ran_insertion_heuristic
