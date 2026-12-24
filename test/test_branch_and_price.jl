@@ -61,8 +61,19 @@ end
     # The root needs branching: its LP is below the optimum.
     @test r.node_log[1].objective < OPTIMUM - 1.0
     @test (sum(e.n_two_path_rounds for e in r.node_log) > 0) == use_two_path_cuts
-    # The incumbent is a valid solution of that cost, with elementary routes.
-    (valid, _, _) = check_solution_feasibility(r.paths, data; use_load = true, use_time_windows = true)
+    # The incumbent is a valid solution of that cost, with elementary routes,
+    # under the charging function it was solved with: a route feasible with
+    # nonlinear charging may not be with linear charging.
+    charging_function = (
+        nonlinear
+        ? montoya_charging_function(data.B)
+        : LinearCharging()
+    )
+    (valid, _, _) = check_solution_feasibility(
+        r.paths, data;
+        use_load = true, use_time_windows = true,
+        charging_function = charging_function,
+    )
     @test valid
     @test all(all(<=(1), p.served) for (_, p) in r.paths)
     @test sum(val * compute_path_cost(data, p) for (val, p) in r.paths) ≈ r.upper_bound
