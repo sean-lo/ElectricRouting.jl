@@ -182,6 +182,22 @@ function generate_locations(
     elseif depot_pattern == "grid"
         (a, b) = get_rectangle_dimensions(n_depots)
         depot_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
+    elseif depot_pattern == "two_lines"
+        # One line of depots at x = xmin and one at x = xmax, each on the
+        # integer grid points from ymin to ymax. Columns alternate between the
+        # two lines, starting at x = xmin, as "grid" does with 4 depots.
+        n_depots_per_line = Int(ymax - ymin) + 1
+        if n_depots != 2 * n_depots_per_line
+            error(
+                "depot_pattern = \"two_lines\" needs n_depots = "
+                * "2 * (ymax - ymin + 1) = $(2 * n_depots_per_line), "
+                * "got $n_depots."
+            )
+        end
+        depot_coords = compute_grid_coords(
+            2, n_depots_per_line,
+            xmin, xmax, ymin, ymax,
+        )
     elseif depot_pattern == "circular_packing"
         depot_coords = read_circle_packing_coords(
             n_depots,
@@ -372,21 +388,42 @@ function generate_instance(
         v_start = Dict(i => length(V[i]) for i in N_depots)
         v_end  = Dict(i => 1 for i in N_depots)
     elseif vehicle_locations == "gradiated"
-        @assert depot_pattern == "grid"
-        @assert n_depots == 4
-        @assert time_windows_distribution == "gradiated"
-        V = Dict(
-            N_depots[1] => collect(1:(n_vehicles÷2)),
-            N_depots[3] => collect((n_vehicles÷2)+1:n_vehicles),
-            N_depots[2] => Int[],
-            N_depots[4] => Int[],
+        @assert (
+            depot_pattern == "two_lines"
+            || (depot_pattern == "grid" && n_depots == 4)
         )
+        @assert time_windows_distribution == "gradiated"
+        # Depots alternate between the left (x = xmin) and right (x = xmax)
+        # sides. Vehicles are split equally among the left depots to start,
+        # and among the right depots to end.
+        start_depots = N_depots[1:2:n_depots]
+        end_depots = N_depots[2:2:n_depots]
+        if n_vehicles % length(start_depots) != 0
+            error(
+                "vehicle_locations = \"gradiated\" needs n_vehicles to be a "
+                * "multiple of the $(length(start_depots)) start depots, "
+                * "got $n_vehicles."
+            )
+        end
+        n_vehicles_per_depot = n_vehicles ÷ length(start_depots)
+        V = Dict{Int, Vector{Int}}(
+            i => collect(
+                (k - 1) * n_vehicles_per_depot + 1
+                : k * n_vehicles_per_depot
+            )
+            for (k, i) in enumerate(start_depots)
+        )
+        for i in end_depots
+            V[i] = Int[]
+        end
         v_start = Dict(i => length(V[i]) for i in N_depots)
         v_end = Dict(
-            N_depots[1] => 0,
-            N_depots[3] => 0,
-            N_depots[2] => 1,
-            N_depots[4] => 1,
+            i => (
+                i in end_depots
+                ? n_vehicles_per_depot
+                : 0
+            )
+            for i in N_depots
         )
     end
     
