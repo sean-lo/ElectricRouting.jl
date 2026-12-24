@@ -513,6 +513,10 @@ function build_restricted_master(
     else
         model = @suppress Model(() -> Gurobi.Optimizer(Env))
     end
+    # Solve IPs to optimality: route costs are integers, so an absolute gap
+    # below 1 proves it. Gurobi stops at either gap, and its default relative
+    # gap (1e-4) would otherwise stop first, short of the optimum.
+    JuMP.set_attribute(model, "MIPGap", 0.0)
     JuMP.set_attribute(model, "MIPGapAbs", 1e-3)
     JuMP.set_string_names_on_creation(model, false)
 
