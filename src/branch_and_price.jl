@@ -1018,6 +1018,71 @@ function solve_integer_master_excluding_columns!(
 end
 
 """
+    solve_integer_master_over_lp_routes_and_recombined_routes!(rmp, lp_z, lp_paths, data, settings; time_limit = Inf)
+
+Solve the master as an IP over the routes of an LP solution, with column
+values `lp_z` and support `lp_paths`, and the feasible routes that join its
+subpaths otherwise at charging stations (see
+`get_paths_by_recombining_subpaths_at_charging_stations`). Such a route is
+added to the master unless it is a column already, which the IP may use even
+if its LP value is 0. Every other column with LP value 0 is excluded. When
+the arc flows of the LP solution are integral, a solution of the IP with the
+LP's arcs has the LP value. Return the column values of the best solution
+found within `time_limit` seconds, or `nothing` if none was found.
+"""
+function solve_integer_master_over_lp_routes_and_recombined_routes!(
+    rmp::RestrictedMaster,
+    lp_z::Vector{Float64},
+    lp_paths::Vector{Tuple{Float64, Path}},
+    data::EVRPData,
+    settings::ProblemSettings,
+    ;
+    time_limit::Float64 = Inf,
+)
+    recombined_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+    recombined_column_ids = Set{Int}()
+    for nodes in get_paths_by_recombining_subpaths_at_charging_stations(lp_paths, data)
+        arcs = [(nodes[k-1], nodes[k]) for k in 2:length(nodes)]
+        existing_id = find_active_column_id_with_arcs(rmp.pool, arcs)
+        if !isnothing(existing_id)
+            push!(recombined_column_ids, existing_id)
+            continue
+        end
+        (feasible, _) = check_node_sequence_feasibility(
+            nodes, data,
+            ;
+            use_load = settings.use_load,
+            use_time_windows = settings.use_time_windows,
+            charging_function = settings.charging_function,
+        )
+        if !feasible
+            continue
+        end
+        p = convert_node_sequence_to_path(nodes, data, settings)
+        add_path_to_generated_paths!(
+            recombined_paths,
+            Float64(compute_path_cost(data, p)), p,
+        )
+    end
+    add_paths_to_master!(rmp, recombined_paths, data)
+    # Columns added since the LP was solved are not excluded
+    unused = [
+        id
+        for id in get_active_column_ids(rmp.pool)
+            if (
+                id ≤ length(lp_z)
+                && lp_z[id] ≤ 1e-6
+                && !(id in recombined_column_ids)
+            )
+    ]
+    return solve_integer_master_excluding_columns!(
+        rmp, unused,
+        ;
+        time_limit = time_limit,
+    )
+end
+
+"""
     branch_and_price(data, graph; kwargs...)
 
 Solve the EVRP exactly by branch-and-price on the path formulation. Each
@@ -1391,49 +1456,13 @@ function branch_and_price(
             )
             if isnothing(candidate)
                 # Integral routes used, station visits and arc flows. If the
-                # values are fractional, the routes of the LP solution share
-                # its subpaths between charging stations and depots, but may
-                # join them otherwise at stations. The feasible routes that
-                # join them otherwise are added: an IP over all these routes
-                # has the same value.
+                # values are fractional, an IP over the LP's routes and those
+                # that join its subpaths otherwise at stations has its value.
                 z_values = result.z
                 if !all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
-                    recombined_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
-                    for nodes in get_paths_by_recombining_subpaths_at_charging_stations(
-                        result.paths, data,
-                    )
-                        arcs = [(nodes[k-1], nodes[k]) for k in 2:length(nodes)]
-                        if !isnothing(find_active_column_id_with_arcs(pool, arcs))
-                            continue
-                        end
-                        (feasible, _) = check_node_sequence_feasibility(
-                            nodes, data,
-                            ;
-                            use_load = settings.use_load,
-                            use_time_windows = settings.use_time_windows,
-                            charging_function = settings.charging_function,
-                        )
-                        if !feasible
-                            continue
-                        end
-                        p = convert_node_sequence_to_path(nodes, data, settings)
-                        add_path_to_generated_paths!(
-                            recombined_paths,
-                            Float64(compute_path_cost(data, p)), p,
-                        )
-                    end
-                    add_paths_to_master!(rmp, recombined_paths, data)
-                    # Columns added since the LP was solved are not excluded
-                    unused = [
-                        id
-                        for id in get_active_column_ids(pool)
-                            if (
-                                id ≤ length(result.z)
-                                && result.z[id] ≤ 1e-6
-                            )
-                    ]
-                    z_values = solve_integer_master_excluding_columns!(
-                        rmp, unused,
+                    z_values = solve_integer_master_over_lp_routes_and_recombined_routes!(
+                        rmp, result.z, result.paths,
+                        data, settings,
                         ;
                         time_limit = remaining_time(),
                     )

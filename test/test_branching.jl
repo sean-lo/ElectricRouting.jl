@@ -20,8 +20,11 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     max_feasible_route_load, min_routes_by_load,
     get_paths_by_recombining_subpaths_at_charging_stations,
     convert_node_sequence_to_path, check_node_sequence_feasibility,
-    check_node_sequence_is_ngroute_feasible, get_nodes
-using JuMP: has_upper_bound
+    check_node_sequence_is_ngroute_feasible, get_nodes,
+    solve_integer_master_over_lp_routes_and_recombined_routes!,
+    add_paths_to_master!, add_path_to_generated_paths!, find_active_column_id_with_arcs,
+    compute_path_cost, StatePair, Path
+using JuMP: has_upper_bound, set_normalized_rhs
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
@@ -177,6 +180,77 @@ end
     @test !(join_subpaths(A, C, F) in feasible)
     @test join_subpaths(A, D, E) in feasible
     @test join_subpaths(B, C, F) in feasible
+
+    # The IP over the LP's routes and the recombined ones has the LP value,
+    # even when every feasible recombined route is a column already, with LP
+    # value 0 (row 241 of experiments/branch_price/03). Excluding them leaves
+    # 3 of the 4 LP routes as the best solution, 64599 above the LP value.
+    recombined_routes = [
+        nodes
+        for nodes in feasible
+            if !(nodes in lp_routes)
+    ]
+    @test length(recombined_routes) == 3
+    initial_paths = generate_artificial_paths(rec_data)
+    add_empty_paths!(initial_paths, rec_data)
+    rec_pool = ColumnPool()
+    for (state_pair, paths) in pairs(initial_paths), p in paths
+        add_column!(rec_pool, rec_data, p, state_pair)
+    end
+    rec_rmp = build_restricted_master(rec_data, rec_pool; Env = GRB_ENV)
+    new_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
+    for nodes in vcat(lp_routes, recombined_routes)
+        p = convert_node_sequence_to_path(nodes, rec_data, rec_settings)
+        add_path_to_generated_paths!(
+            new_paths,
+            Float64(compute_path_cost(rec_data, p)), p,
+        )
+    end
+    add_paths_to_master!(rec_rmp, new_paths, rec_data)
+    # Only the customers of the 4 routes need covering, and no depot needs
+    # routes ending at it
+    lp_customers = Set(
+        i
+        for nodes in lp_routes
+            for i in nodes
+                if i in rec_data.N_customers
+    )
+    for j in rec_data.N_customers
+        if !(j in lp_customers)
+            set_normalized_rhs(rec_rmp.model[:ν][j], 0.0)
+        end
+    end
+    for d in rec_data.N_depots
+        set_normalized_rhs(rec_rmp.model[:μ][d], 0.0)
+    end
+    # The LP solution: the 4 routes at 0.5, and empty routes for the other
+    # vehicles
+    lp_z = zeros(length(rec_pool.columns))
+    for nodes in lp_routes
+        arcs = [(nodes[k-1], nodes[k]) for k in 2:length(nodes)]
+        lp_z[find_active_column_id_with_arcs(rec_pool, arcs)] = 0.5
+    end
+    for id in get_active_column_ids(rec_pool)
+        p = rec_pool.columns[id].path
+        if (
+            !p.artificial
+            && length(p.arcs) == 1
+            && p.arcs[1][1] == p.arcs[1][2]
+        )
+            depot = p.arcs[1][1]
+            lp_z[id] = rec_data.v_start[depot] - count(nodes -> nodes[1] == depot, lp_routes) / 2
+        end
+    end
+    @test all(lp_z .≥ 0)
+    lp_value = sum(lp_z[id] * rec_pool.columns[id].cost for id in eachindex(lp_z))
+    z_values = solve_integer_master_over_lp_routes_and_recombined_routes!(
+        rec_rmp, lp_z, lp_paths,
+        rec_data, rec_settings,
+    )
+    @test !isnothing(z_values)
+    @test all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
+    ip_value = sum(round(z_values[id]) * rec_pool.columns[id].cost for id in eachindex(z_values))
+    @test ip_value ≈ lp_value
 end
 
 @testset "Load bound on routes" begin
