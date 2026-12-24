@@ -25,7 +25,7 @@ end
     # Route o-1-r-2-o, as in test_nonlinear_charging.jl: the vehicle leaves o
     # full, reaches r with 100 and needs 3800 to finish, so it charges at r
     # from 100 to 3800. The earliest arrival at 2 is 6000 + G(3800) - G(100).
-    base = read_evrptw_instance("016_08_big_01", 1; multidepot = true, data_dir = DATA_DIR)
+    base = read_evrptw_instance("024_4_3_4_8_big_01", 1; multidepot = true, data_dir = DATA_DIR)
     B = base.B
     g = montoya_charging_function(B)
     G = PiecewiseLinearFunction(invert(g), B)

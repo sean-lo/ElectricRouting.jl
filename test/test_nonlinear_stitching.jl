@@ -8,7 +8,7 @@ using ElectricRouting: PPathLabel, SubpathLabel, compute_new_path, NoCuts
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 
 data = read_evrptw_instance(
-    "016_08_small_01", 1;
+    "024_4_3_4_8_small_01", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 graph = generate_graph_from_data(data)

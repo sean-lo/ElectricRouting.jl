@@ -187,7 +187,7 @@ const f = PiecewiseLinearIncreasingConcaveFunction([2, 5, 3], [5.2, 3.4, 1.5])
         # 6000 + G(3800) - G(100); feasible iff customer 2's window closes
         # later. The reversed route charges from 200 to 3900 under G̃, which
         # takes as long; under G it would take longer.
-        base = read_evrptw_instance("016_08_big_01", 1; multidepot = true, data_dir = DATA_DIR)
+        base = read_evrptw_instance("024_4_3_4_8_big_01", 1; multidepot = true, data_dir = DATA_DIR)
         @test base.B == B
         o, r = first(base.N_depots), first(base.N_charging)
         nodes = [o, 1, r, 2, o]

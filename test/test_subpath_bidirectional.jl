@@ -15,7 +15,7 @@ using ElectricRouting: SubpathLabel, create_new_subpath_label, compute_new_subpa
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const DATA_DIR = joinpath(ROOT, "data", "evrptw_multidepot")
 
-data = read_evrptw_instance("016_08_small_01", 1; multidepot = true, data_dir = DATA_DIR)
+data = read_evrptw_instance("024_4_3_4_8_small_01", 1; multidepot = true, data_dir = DATA_DIR)
 graph = generate_graph_from_data(data)
 ng_neighborhoods = compute_ngroute_neighborhoods(data, 5, 1)
 cuts = prepare_cuts(
