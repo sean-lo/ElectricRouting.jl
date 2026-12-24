@@ -13,7 +13,7 @@ using ElectricRouting: ColumnPool, add_column!, generate_artificial_paths, add_e
     build_restricted_master, run_column_generation!,
     solve_master_linear_relaxation!, compute_arc_modified_costs,
     ArcSetRow, BranchingDecision, branching_constraints, select_branching_decisions,
-    build_node_graph, DESAULNIERS_BRANCHING_LEVELS, DEFAULT_BRANCHING_LEVELS,
+    build_node_graph, DESAULNIERS_BRANCHING_LEVELS, STATION_AND_ARC_BRANCHING_LEVELS,
     arcs_out_of_depots, arcs_out_of_depot, arcs_into_depot, arcs_into_charging_station,
     compute_arc_flows, path_uses_any_arc_from,
     BPNode, activate_node_in_master!, check_master_matches_node, solve_node!, get_active_column_ids,
@@ -83,7 +83,11 @@ end
     @test ge == BranchingDecision(:routes_used, arcs_out_of_depots(data), :ge, 2)
     # Without the route-count levels, route counts are not branched on: an
     # arc with flow 0.5 ((d, c1) and (c2, d) have flow 1)
-    (le, ge) = select_branching_decisions(fractional_routes, data; levels = DEFAULT_BRANCHING_LEVELS)
+    (le, ge) = select_branching_decisions(
+        fractional_routes, data,
+        ;
+        levels = STATION_AND_ARC_BRANCHING_LEVELS,
+    )
     @test le.level == :arc_flow && ge.level == :arc_flow
     @test only(le.arcs) in [(c1, d), (c1, c2), (d, c2)]
     @test (le.rhs, ge.rhs) == (0, 1)
@@ -104,7 +108,10 @@ end
 
     # Integral routes, fractional visits to station s (0.5): the same with
     # both sets of levels
-    for kwargs in ((; levels = levels), (; levels = DEFAULT_BRANCHING_LEVELS))
+    for kwargs in (
+        (; levels = levels),
+        (; levels = STATION_AND_ARC_BRANCHING_LEVELS),
+    )
         (le, ge) = select_branching_decisions([
             (0.5, route(d, c1, s, c2, d)), (0.5, route(d, c1, c2, d)),
         ], data; kwargs...)

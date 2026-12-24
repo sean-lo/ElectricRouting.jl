@@ -8,11 +8,12 @@ using Printf
 #
 # Branching goes through levels in order (`BRANCHING_LEVELS`); within a
 # level, the quantity whose fractional part is closest to 0.5 is chosen. By
-# default, the levels are the number of visits to each charging station, then
-# the flow on each arc. Desaulniers et al. (2016) and Nafstad et al. (2025)
-# branch first on the number of routes used and the number of routes leaving
-# and entering each depot (`DESAULNIERS_BRANCHING_LEVELS`), whose children can
-# stall column generation (see `DEFAULT_BRANCHING_LEVELS`).
+# default, as in Desaulniers et al. (2016) and Nafstad et al. (2025), the
+# levels are the number of routes used, the number of routes leaving and
+# entering each depot, the number of visits to each charging station, then the
+# flow on each arc (`DESAULNIERS_BRANCHING_LEVELS`). The route counts can be
+# left out (`STATION_AND_ARC_BRANCHING_LEVELS`): their children can stall
+# column generation.
 
 """
     BranchingDecision(level, arcs, sense, rhs)
@@ -227,15 +228,15 @@ Branching levels of `select_branching_decisions`, in order:
 const BRANCHING_LEVELS = (:routes_used, :routes_depot, :station_visits, :arc_flow)
 
 """
-Default branching levels: station visits, then arc flows. Levels that cap the
-number of routes are left out: their `≤` child can need near-capacity routes,
-e.g. `routes_used ≤ L` with L the load bound (`min_routes_by_load`). Until
-the master has such routes, the row's slack is in the solution, the duals
-scale with its cost `ARC_SET_SLACK_COST`, and pricing must search the long
-routes that collect enough customer duals to pay for it, which can stall the
-labeling.
+Branching levels without route counts: station visits, then arc flows.
+Levels that cap the number of routes are left out: their `≤` child can need
+near-capacity routes, e.g. `routes_used ≤ L` with L the load bound
+(`min_routes_by_load`). Until the master has such routes, the row's slack is
+in the solution, the duals scale with its cost `ARC_SET_SLACK_COST`, and
+pricing must search the long routes that collect enough customer duals to
+pay for it, which can stall the labeling.
 """
-const DEFAULT_BRANCHING_LEVELS = [:station_visits, :arc_flow]
+const STATION_AND_ARC_BRANCHING_LEVELS = [:station_visits, :arc_flow]
 
 "Branching levels of Desaulniers et al. (2016) and Nafstad et al. (2025)."
 const DESAULNIERS_BRANCHING_LEVELS = [
@@ -1102,11 +1103,11 @@ the decision `routes_used ≥ L`, which all nodes inherit: it tightens the LP,
 and no node is created with fewer routes, which would be infeasible but slow
 to prove so by column generation. Nodes are explored best-first (lowest
 bound, then deepest). A fractional node is branched on with
-`select_branching_decisions`, over the levels `branching_levels` (station
-visits, then arc flows, by default). With `use_insertion_heuristic`, a node
-that no known solution fits first runs the insertion heuristic, which gives
-the root an upper bound and columns before its column generation (see
-`BPOptions`).
+`select_branching_decisions`, over the levels `branching_levels`
+(`DESAULNIERS_BRANCHING_LEVELS` by default). With
+`use_insertion_heuristic`, a node that no known solution fits first runs the
+insertion heuristic, which gives the root an upper bound and columns before
+its column generation (see `BPOptions`).
 
 Keyword arguments: those of
 `solve_master_linear_relaxation_with_adaptive_ngroute_SR3_cuts` for
