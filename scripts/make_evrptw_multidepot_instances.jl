@@ -74,8 +74,8 @@ function unserviceable_customers(data)
     end
 end
 
-n_depots = 4
-depot_pattern = "grid"
+n_depots = 8
+depot_pattern = "two_lines"
 customer_pattern = "random_box"
 charging_pattern = "grid_clipped"
 # Minimum distance from a customer to any other customer, depot or charging
@@ -84,23 +84,23 @@ customer_spread = 0.1
 load_tolerance = 2.0
 
 inverse_refueling_rate = 0.2
-(ymin, ymax) = (0.0, 4.0)
+(ymin, ymax) = (0.0, 3.0)
 xmin = 0.0
 B = 20000
-n_vehicles = 10
+n_vehicles = 8
 
 xmax_k_range = [
-    (2.0, 6.0),
-    (3.0, 7.0),
-    (4.0, 8.0),
-    (5.0, 9.0),
+    (4.0, 4.0),
+    (5.0, 5.0),
+    (6.0, 6.0),
+    (7.0, 7.0),
 ]
 # density = 5.0
 density_range = [
     2.0,
     3.0,
     4.0,
-    5.0, 
+    5.0,
 ]
 # time_windows_min_width, time_windows_max_width = 0.5, 0.5
 time_windows_min_max_type_width_range = [
@@ -126,13 +126,13 @@ for (
 )
     T = Int(B * k * (1 + inverse_refueling_rate))
     n_customers = Int(density * (xmax - xmin) * (ymax - ymin))
-    n_charging = Int((xmax - xmin + 1)*(ymax - ymin + 1) - 4)
+    n_charging = Int((xmax - xmin - 1) * (ymax - ymin + 1))
 
 
     filename = @sprintf(
-        "%03d_%02d_%s_%02d", 
+        "%03d_%d_%d_%d_%d_%s_%02d", 
         n_customers,
-        Int(xmax * ymax),
+        xmax, ymax, k, n_vehicles,
         time_windows_type,
         seed,
     )
