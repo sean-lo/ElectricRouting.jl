@@ -202,8 +202,17 @@ function generate_locations(
         a = Int(xmax - xmin + 1)
         b = Int(ymax - ymin + 1)
         charging_coords = compute_grid_coords(a, b, xmin, xmax, ymin, ymax)
-        corner_coords = [[xmin, ymin], [xmin, ymax], [xmax, ymin], [xmax, ymax]]
-        charging_coords = hcat(setdiff(eachcol(charging_coords), corner_coords)...)
+        # Drop the grid points that hold a depot
+        charging_coords = hcat(
+            setdiff(eachcol(charging_coords), eachcol(depot_coords))...
+        )
+        if size(charging_coords, 2) != n_charging
+            error(
+                "charging_pattern = \"grid_clipped\" places "
+                * "$(size(charging_coords, 2)) charging stations "
+                * "(grid points without a depot), got n_charging = $n_charging."
+            )
+        end
     elseif charging_pattern == "circular_packing"
         charging_coords = read_circle_packing_coords(
             n_charging,
