@@ -1,7 +1,9 @@
 # Unit test for the tree search of branch-and-price
-# (`branch_and_price` in src/branch_and_price.jl). On 016_08_small_02 the
-# root LP keeps a gap even with SR3 cuts (189471.5 with the default cut
-# rounds, 188200 without cuts), so the instance needs branching. Every
+# (`branch_and_price` in src/branch_and_price.jl). On 024_4_3_4_8_big_01
+# with 13 vehicles the root LP keeps a gap with or without SR3 cuts
+# (360977), so the instance needs branching. (With the file's 8 vehicles,
+# every vehicle must end at one of the 8 required end slots, the route
+# counts are integral, and the root LP has no gap.) Every
 # pricing method, with linear and nonlinear charging, must prove the same
 # optimum with a valid elementary solution, with and without 2-path and SR3
 # cuts, and with the branching levels of Desaulniers et al. (2016) as well
@@ -19,10 +21,11 @@ using ElectricRouting: compute_path_cost, DESAULNIERS_BRANCHING_LEVELS, describe
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
-const OPTIMUM = 190453.0
+const OPTIMUM = 361162.0
 
 data = read_evrptw_instance(
-    "016_08_small_02", 1;
+    "024_4_3_4_8_big_01", 1;
+    n_vehicles = 13,
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 graph = generate_graph_from_data(data)
