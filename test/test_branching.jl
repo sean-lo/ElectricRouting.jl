@@ -30,7 +30,7 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
 
 data = read_evrptw_instance(
-    "016_08_small_02", 1;
+    "024_4_3_4_8_small_03", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 graph = generate_graph_from_data(data)
@@ -141,27 +141,35 @@ end
 end
 
 @testset "Recombining subpaths at charging stations" begin
-    # The root LP solution of 040_20_small_01 (path_monodirectional, 6
-    # vehicles): 4 routes at 0.5 that swap subpaths at stations 51 and 52.
-    # Their arc flows are integral, but no 2 of them cover each customer once.
+    # An LP solution of 030_5_3_5_8_small_03 (path_monodirectional, no SR3
+    # cuts), at the child of the root with at least 2 visits to station 49:
+    # 4 routes at 0.5 from depot 35 that swap subpaths at stations 47, 48
+    # and 49. Their arc flows are integral, but no 2 of them cover each
+    # customer once.
     rec_data = read_evrptw_instance(
-        "040_20_small_01", 1;
-        n_vehicles = 6,
+        "030_5_3_5_8_small_03", 1;
         multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
     )
     rec_settings = ProblemSettings(use_load = true, use_time_windows = true)
-    A = [41, 1, 49, 22, 2, 56, 6, 26, 51]
-    B = [41, 21, 45, 5, 25, 51]
-    C = [51, 10, 30, 52]
-    D = [51, 29, 9, 52]
-    E = [52, 34, 59, 18, 38, 54, 42]
-    F = [52, 13, 33, 14, 53, 37, 17, 42]
-    join_subpaths(s1::Vector{Int}, s2::Vector{Int}, s3::Vector{Int}) = vcat(s1, s2[2:end], s3[2:end])
+    A = [35, 3, 18, 47]
+    B = [35, 17, 47]
+    C = [47, 21, 6, 48]
+    D = [47, 5, 20, 48]
+    E = [48, 23, 8, 49]
+    F = [48, 24, 49]
+    G = [49, 9, 12, 27, 54, 30, 38]
+    H = [49, 11, 50, 15, 36]
+    join_subpaths(
+        s1::Vector{Int},
+        s2::Vector{Int},
+        s3::Vector{Int},
+        s4::Vector{Int},
+    ) = vcat(s1, s2[2:end], s3[2:end], s4[2:end])
     lp_routes = [
-        join_subpaths(A, C, E),
-        join_subpaths(B, D, E),
-        join_subpaths(A, D, F),
-        join_subpaths(B, C, F),
+        join_subpaths(A, C, E, G),
+        join_subpaths(B, D, E, G),
+        join_subpaths(A, D, F, H),
+        join_subpaths(B, C, F, H),
     ]
     lp_paths = [
         (0.5, convert_node_sequence_to_path(nodes, rec_data, rec_settings))
@@ -171,8 +179,8 @@ end
 
     recombined = get_paths_by_recombining_subpaths_at_charging_stations(lp_paths, rec_data)
     expected = [
-        join_subpaths(s1, s2, s3)
-        for s1 in (A, B), s2 in (C, D), s3 in (E, F)
+        join_subpaths(s1, s2, s3, s4)
+        for s1 in (A, B), s2 in (C, D), s3 in (E, F), s4 in (G, H)
     ]
     @test Set(recombined) == Set(expected)
     feasible = Set(
@@ -183,21 +191,25 @@ end
                 use_load = true, use_time_windows = true,
             )[1]
     )
-    # ACF exceeds the load capacity; ADE and BCF together cover each customer once
-    @test !(join_subpaths(A, C, F) in feasible)
-    @test join_subpaths(A, D, E) in feasible
-    @test join_subpaths(B, C, F) in feasible
+    # Every route with F and G exceeds the load capacity; ADEG and BCFH
+    # together cover each customer once
+    @test all(
+        !(join_subpaths(s1, s2, F, G) in feasible)
+        for s1 in (A, B), s2 in (C, D)
+    )
+    @test join_subpaths(A, D, E, G) in feasible
+    @test join_subpaths(B, C, F, H) in feasible
 
     # The IP over the LP's routes and the recombined ones has the LP value,
     # even when every feasible recombined route is a column already, with LP
-    # value 0 (row 241 of experiments/branch_price/03). Excluding them leaves
-    # 3 of the 4 LP routes as the best solution, 64599 above the LP value.
+    # value 0 (row 241 of experiments/branch_price/03). Excluding them, the 2
+    # vehicles of depot 35 cannot cover these customers with LP routes.
     recombined_routes = [
         nodes
         for nodes in feasible
             if !(nodes in lp_routes)
     ]
-    @test length(recombined_routes) == 3
+    @test length(recombined_routes) == 8
     initial_paths = generate_artificial_paths(rec_data)
     add_empty_paths!(initial_paths, rec_data)
     rec_pool = ColumnPool()
@@ -466,16 +478,20 @@ end
     # A node below the right child with decisions of every kind, which its LP
     # solution satisfies, so that it stays feasible: removed arcs (visits ≤ 0
     # to an unvisited station, x_ij ≥ 1 on a used customer–customer arc) and
-    # rows (its parent's, and x_ij ≥ 1 on a used arc out of a station)
+    # rows (its parent's, and visits ≥ 1 to a station visited at least once)
     flows = compute_arc_flows(right_result.paths)
     unvisited = first(t for t in data.N_charging if !any(a[2] == t && f > 1e-6 for (a, f) in flows))
     customer_arc = first(a for (a, f) in flows if f > 1 - 1e-6 && a[1] in data.N_customers && a[2] in data.N_customers)
-    station_arc = first(a for (a, f) in flows if f > 1 - 1e-6 && a[1] in data.N_charging)
+    visited = first(
+        t
+        for t in data.N_charging
+            if sum(f for (a, f) in flows if a[2] == t; init = 0.0) > 1 - 1e-6
+    )
     deep = BPNode(4, 3, 2, [
         ge,
         BranchingDecision(:station_visits, arcs_into_charging_station(unvisited, data), :le, 0),
         BranchingDecision(:arc_flow, [customer_arc], :ge, 1),
-        BranchingDecision(:arc_flow, [station_arc], :ge, 1),
+        BranchingDecision(:station_visits, arcs_into_charging_station(visited, data), :ge, 1),
     ], right_cuts, right_ng, right_result.objective)
 
     for node in [left, deep, root, deep, right, root]
