@@ -395,7 +395,7 @@ function generate_instance(
         @assert time_windows_distribution == "gradiated"
         # Depots alternate between the left (x = xmin) and right (x = xmax)
         # sides. Vehicles are split equally among the left depots to start,
-        # and among the right depots to end.
+        # and at least one must end at each right depot.
         start_depots = N_depots[1:2:n_depots]
         end_depots = N_depots[2:2:n_depots]
         if n_vehicles % length(start_depots) != 0
@@ -420,7 +420,7 @@ function generate_instance(
         v_end = Dict(
             i => (
                 i in end_depots
-                ? n_vehicles_per_depot
+                ? 1
                 : 0
             )
             for i in N_depots
