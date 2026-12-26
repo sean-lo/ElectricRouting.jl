@@ -155,19 +155,29 @@ end
 end
 
 @testset "Depots too far apart for one charge" begin
-    # On 060_20_big_02, vehicles start at two depots, routes must end at the
-    # other two, and no depot can reach another on one charge: routes to the
-    # other depots go through station chains
+    # On 042_7_3_7_8_big_01, vehicles start at four depots on one side of the
+    # strip, routes must end at the four on the other, and no start depot can
+    # reach an end depot on one charge: every route goes through a chain of at
+    # least three stations
     far_data = read_evrptw_instance(
-        "060_20_big_02", 1;
+        "042_7_3_7_8_big_01", 1;
         multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
     )
     far_graph = generate_graph_from_data(far_data)
+    start_depots = [
+        d
+        for d in far_data.N_depots
+            if far_data.v_start[d] > 0
+    ]
+    end_depots = [
+        d
+        for d in far_data.N_depots
+            if far_data.v_end[d] > 0
+    ]
     @test !any(
         (a, b) in far_graph.A
-        for a in far_data.N_depots
-            for b in far_data.N_depots
-                if a != b
+        for a in start_depots
+            for b in end_depots
     )
     settings = ProblemSettings(use_load = true, use_time_windows = true)
     result = run_insertion_heuristic(far_data, far_graph, settings; n_starts = 1)
