@@ -20,7 +20,7 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
 
 data = read_evrptw_instance(
-    "016_08_small_01", 1;
+    "024_4_3_4_8_small_01", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 settings = ProblemSettings(use_load = true, use_time_windows = true)
@@ -97,8 +97,14 @@ end
 @testset "Single-route test, load and horizon" begin
     # Each customer of the instance can be served alone
     @test all(check_single_route_can_serve_customers([c], data, settings, τ) for c in data.N_customers)
-    # The two largest demands exceed the capacity
-    K = sortperm(data.d[data.N_customers], rev = true)[1:2]
+    # The fewest largest demands whose sum exceeds the capacity
+    customers_by_demand = sortperm(data.d[data.N_customers], rev = true)
+    n_over_capacity = findfirst(
+        n -> sum(data.d[customers_by_demand[1:n]]) > data.C,
+        1:data.n_customers,
+    )
+    K = customers_by_demand[1:n_over_capacity]
+    @test length(K) ≥ 2
     @test sum(data.d[K]) > data.C
     @test !check_single_route_can_serve_customers(K, data, settings, τ)
     @test check_single_route_can_serve_customers(K, data, ProblemSettings(use_load = false, use_time_windows = false), τ)
@@ -174,11 +180,12 @@ end
     @test length(separate_two_path_cuts(station_paths, pair_data, settings; max_cuts = 0)) == 0
 end
 
-# On 016_08_small_02, every method proves this optimum with linear and with
-# nonlinear charging (test/test_branch_and_price.jl)
-const OPTIMUM = 190453.0
+# On 024_4_3_4_8_small_05, every method proves this optimum with linear and
+# with nonlinear charging, and the root LP has violated 2-path cuts with and
+# without SR3 cuts
+const OPTIMUM = 208850.0
 node_data = read_evrptw_instance(
-    "016_08_small_02", 1;
+    "024_4_3_4_8_small_05", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 node_graph = generate_graph_from_data(node_data)
