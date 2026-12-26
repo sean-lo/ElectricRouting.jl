@@ -165,8 +165,7 @@ end
 
     # The instance and optimum of test_branch_and_price.jl, which needs branching
     data = read_evrptw_instance(
-        "024_4_3_4_8_big_01", 1;
-        n_vehicles = 13,
+        "024_4_3_4_8_small_03", 1;
         multidepot = true, data_dir = DATA_DIR,
     )
     graph = generate_graph_from_data(data)
@@ -180,8 +179,8 @@ end
         verbose = 0,
     )
     @test r.status == :optimal
-    @test r.upper_bound ≈ 361162.0
-    @test r.lower_bound ≈ 361162.0
+    @test r.upper_bound ≈ 219681.0
+    @test r.lower_bound ≈ 219681.0
     @test r.n_nodes > 1
     (valid, _, _) = check_solution_feasibility(r.paths, data; use_load = true, use_time_windows = true)
     @test valid

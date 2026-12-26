@@ -1,17 +1,14 @@
 # Unit test for the tree search of branch-and-price
-# (`branch_and_price` in src/branch_and_price.jl). On 024_4_3_4_8_big_01
-# with 13 vehicles the root LP keeps a gap with or without SR3 cuts
-# (360977), so the instance needs branching. (With the file's 8 vehicles,
-# every vehicle must end at one of the 8 required end slots, the route
-# counts are integral, and the root LP has no gap.) Every
-# pricing method, with linear and nonlinear charging, must prove the same
-# optimum with a valid elementary solution, with and without 2-path and SR3
-# cuts, and with the branching levels of Desaulniers et al. (2016) as well
-# as the default ones; "subpath_bidirectional" runs with linear charging
-# only, and must reject nonlinear charging. A time limit must stop the search
-# with consistent bounds. The insertion heuristic must run at the root, skip
-# the nodes that a known solution fits, and leave the optimum unchanged when
-# turned off.
+# (`branch_and_price` in src/branch_and_price.jl). On 024_4_3_4_8_small_03
+# the root LP keeps a gap with or without SR3 cuts (216573.1 without,
+# 218945 with), so the instance needs branching. Every pricing method, with
+# linear and nonlinear charging, must prove the same optimum with a valid
+# elementary solution, with and without 2-path and SR3 cuts, and with the
+# branching levels of Desaulniers et al. (2016) as well as the default ones;
+# "subpath_bidirectional" runs with linear charging only, and must reject
+# nonlinear charging. A time limit must stop the search with consistent
+# bounds. The insertion heuristic must run at the root, skip the nodes that
+# a known solution fits, and leave the optimum unchanged when turned off.
 # Run from the repo root: julia --project=. test/test_branch_and_price.jl
 
 using Test
@@ -21,11 +18,10 @@ using ElectricRouting: compute_path_cost, DESAULNIERS_BRANCHING_LEVELS, describe
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 const GRB_ENV = Gurobi.Env()
-const OPTIMUM = 361162.0
+const OPTIMUM = 219681.0
 
 data = read_evrptw_instance(
-    "024_4_3_4_8_big_01", 1;
-    n_vehicles = 13,
+    "024_4_3_4_8_small_03", 1;
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 graph = generate_graph_from_data(data)
