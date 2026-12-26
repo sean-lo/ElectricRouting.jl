@@ -1,12 +1,12 @@
 # Unit test for the insertion heuristic (`run_insertion_heuristic` in
-# src/insertion_heuristic.jl) on 024_4_3_4_8_small_03 with 14 vehicles,
-# whose optimum with time windows and load is 371873 under both charging
-# models. Some of its customers have no arc from the depots where vehicles
-# start, and some none to the depots where they end, so insertion must go
-# through stations. The heuristic must return a valid solution with elementary
-# routes under every combination of charging model, time windows and load,
-# and must respect the branching decisions of a node: its removed arcs and its
-# `≤` arc-set rows, and, where feasible, a station-visits `≥` row.
+# src/insertion_heuristic.jl) on 024_4_3_4_8_small_03, whose optimum with
+# time windows and load is 219681 under both charging models. Some of its
+# customers have no arc from the depots where vehicles start, and some none
+# to the depots where they end, so insertion must go through stations. The
+# heuristic must return a valid solution with elementary routes under every
+# combination of charging model, time windows and load, and must respect
+# the branching decisions of a node: its removed arcs and its `≤` arc-set
+# rows, and, where feasible, a station-visits `≥` row.
 # Run from the repo root: julia --project=. test/test_insertion_heuristic.jl
 
 using Test
@@ -16,11 +16,10 @@ using ElectricRouting:
     check_solution_fits_node, compute_path_cost, get_nodes
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
-const OPTIMUM = 371873.0
+const OPTIMUM = 219681.0
 
 data = read_evrptw_instance(
     "024_4_3_4_8_small_03", 1;
-    n_vehicles = 14,
     multidepot = true, data_dir = joinpath(ROOT, "data", "evrptw_multidepot"),
 )
 graph = generate_graph_from_data(data)
