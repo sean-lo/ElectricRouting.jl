@@ -14,9 +14,8 @@
 #      a best known solution (BKS) in data/evrptw_multidepot/Solutions: final
 #      CGLP ≤ BKS. BKS routes are elementary, so they are feasible for the
 #      ng-relaxation and SR3 cuts. The BKS are for linear charging, so this
-#      does not apply to nonlinear runs. (The instances were regenerated with
-#      customers kept away from depots and stations, and have no stored
-#      solutions yet, so this check is skipped for now.)
+#      does not apply to nonlinear runs. (The two_lines instances have no
+#      stored solutions yet, so this check is skipped for now.)
 #   3. Final CGLP ≤ final CGIP.
 #   4. The CGIP solution is a valid solution (check_solution_feasibility).
 #   5. Every generated column is feasible (check_path_feasibility).
@@ -45,8 +44,8 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 const BASELINE_FP = joinpath(@__DIR__, "regression_baseline.toml")
 const DATA_DIR = joinpath(ROOT, "data", "evrptw_multidepot")
 const INSTANCES = [
-    "016_08_small_01", "016_08_small_02", "016_08_small_03",
-    "016_08_big_01", "016_08_big_02", "016_08_big_03",
+    "024_4_3_4_8_small_01", "024_4_3_4_8_small_02", "024_4_3_4_8_small_03",
+    "024_4_3_4_8_big_01", "024_4_3_4_8_big_02", "024_4_3_4_8_big_03",
 ]
 const METHODS = ["subpath_monodirectional", "subpath_bidirectional", "path_monodirectional", "path_bidirectional"]
 const CHARGING = [false, true] # use_nonlinear_charging
