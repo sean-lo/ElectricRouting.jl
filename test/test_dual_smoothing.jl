@@ -79,7 +79,7 @@ end
 end
 
 @testset "Column generation, $instance, $(nameof(typeof(method))), $(nonlinear ? "nonlinear" : "linear"), $(use_pruned_graph ? "pruned" : "exact")" for
-    instance in ["016_08_small_01", "016_08_big_01"],
+    instance in ["024_4_3_4_8_small_01", "024_4_3_4_8_big_01"],
     (method, nonlinear) in PRICING_CASES,
     use_pruned_graph in [true, false]
 
@@ -132,7 +132,7 @@ end
 @testset "Cutoff, $(nameof(typeof(dual_smoothing)))" for
     dual_smoothing in [NoSmoothing(), NeameSmoothing(0.5), WentgesSmoothing(0.5)]
 
-    data = read_evrptw_instance("040_08_big_01", 1; multidepot = true, data_dir = DATA_DIR)
+    data = read_evrptw_instance("036_4_3_4_8_big_01", 1; multidepot = true, data_dir = DATA_DIR)
     graph = generate_graph_from_data(data)
     settings = build_settings(data, false)
     function run_node(; stop_on_lagrangian_bound, cutoff)
@@ -164,7 +164,11 @@ end
     stop_on_lagrangian_bound in [false, true]
 
     # The instance and optimum of test_branch_and_price.jl, which needs branching
-    data = read_evrptw_instance("016_08_small_02", 1; multidepot = true, data_dir = DATA_DIR)
+    data = read_evrptw_instance(
+        "024_4_3_4_8_big_01", 1;
+        n_vehicles = 13,
+        multidepot = true, data_dir = DATA_DIR,
+    )
     graph = generate_graph_from_data(data)
     r = branch_and_price(
         data, graph;
@@ -176,8 +180,8 @@ end
         verbose = 0,
     )
     @test r.status == :optimal
-    @test r.upper_bound ≈ 190453.0
-    @test r.lower_bound ≈ 190453.0
+    @test r.upper_bound ≈ 361162.0
+    @test r.lower_bound ≈ 361162.0
     @test r.n_nodes > 1
     (valid, _, _) = check_solution_feasibility(r.paths, data; use_load = true, use_time_windows = true)
     @test valid
