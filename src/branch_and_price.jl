@@ -507,7 +507,7 @@ Options of `branch_and_price`:
   root and at the other nodes (each round adds at most `max_SR3_cuts`);
 - `SR3_tailing_off_tol`: stop adding cuts at a node when a round raises its
   LP value by less than this fraction;
-- `ip_heuristic_every`: solve the master as an IP, over its elementary
+- `IP_heuristic_every`: solve the master as an IP, over its elementary
   columns, at the root, then at the first fractional node solved at least
   this many nodes after the last time;
 - `use_insertion_heuristic`: before column generation at a node that no
@@ -540,7 +540,7 @@ Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
     max_SR3_rounds_node::Int = 2
     SR3_tailing_off_tol::Float64 = 1e-4
-    ip_heuristic_every::Int = 1
+    IP_heuristic_every::Int = 1
     use_insertion_heuristic::Bool = false
     insertion_heuristic_time_limit::Float64 = 10.0
     branching_levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS
@@ -563,11 +563,11 @@ Outcome of `branch_and_price`:
 - `node_log`: one entry per node solved, with the counts and times of its
   `NodeResult` (`n_CG_iterations` to `path_labels_time`, and `time_taken`);
   `improved_incumbent` says whether the node lowered the upper bound,
-  `ran_ip_heuristic` whether the IP heuristic ran at the node,
+  `ran_IP_heuristic` whether the IP heuristic ran at the node,
   `ran_insertion_heuristic` whether the insertion heuristic did,
-  `ip_heuristic_cost` and `insertion_heuristic_cost` the cost
+  `IP_heuristic_cost` and `insertion_heuristic_cost` the cost
   of each heuristic's solution (`NaN` if it did not run or found none), and
-  `ip_heuristic_time` and `insertion_heuristic_time` the time each took
+  `IP_heuristic_time` and `insertion_heuristic_time` the time each took
   (`NaN` if it did not run).
 """
 struct BPResult
@@ -734,7 +734,7 @@ function print_branch_and_price_run_details(
         ? "none"
         : join(string.(root_decisions), ", ")
     ))
-    line("IP heuristic", "at the root and every $(bp_options.ip_heuristic_every) nodes")
+    line("IP heuristic", "at the root and every $(bp_options.IP_heuristic_every) nodes")
     line("insertion heuristic", (
         bp_options.use_insertion_heuristic
         ? (
@@ -773,8 +773,8 @@ end
 
 """
     format_log_row(node, status, progress, upper_bound, lower_bound, n_open, elapsed,
-        note; improved = false, markers = "", ip_heuristic_cost = NaN,
-        ip_heuristic_time = NaN, insertion_heuristic_cost = NaN,
+        note; improved = false, markers = "", IP_heuristic_cost = NaN,
+        IP_heuristic_time = NaN, insertion_heuristic_cost = NaN,
         insertion_heuristic_time = NaN)
 
 A row of the branch-and-price log, under the header that `branch_and_price`
@@ -801,12 +801,12 @@ function format_log_row(
     ;
     improved::Bool = false,
     markers::String = "",
-    ip_heuristic_cost::Float64 = NaN,
-    ip_heuristic_time::Float64 = NaN,
+    IP_heuristic_cost::Float64 = NaN,
+    IP_heuristic_time::Float64 = NaN,
     insertion_heuristic_cost::Float64 = NaN,
     insertion_heuristic_time::Float64 = NaN,
 )
-    (ip_heuristic_cost_text, insertion_heuristic_cost_text) = (
+    (IP_heuristic_cost_text, insertion_heuristic_cost_text) = (
         (
             isnan(heuristic_time)
             ? ""
@@ -815,24 +815,24 @@ function format_log_row(
             : @sprintf("%.2f", heuristic_cost)
         )
         for (heuristic_cost, heuristic_time) in (
-            (ip_heuristic_cost, ip_heuristic_time),
+            (IP_heuristic_cost, IP_heuristic_time),
             (insertion_heuristic_cost, insertion_heuristic_time),
         )
     )
-    (ip_heuristic_time_text, insertion_heuristic_time_text) = (
+    (IP_heuristic_time_text, insertion_heuristic_time_text) = (
         (
             isnan(heuristic_time)
             ? ""
             : @sprintf("%.2f", heuristic_time)
         )
-        for heuristic_time in (ip_heuristic_time, insertion_heuristic_time)
+        for heuristic_time in (IP_heuristic_time, insertion_heuristic_time)
     )
     return @sprintf(
         "%2s %6d %6d %5d %10s %14.2f %14.2f%s %14.2f %8s %12s %7s %12s %7s %6d %6d %4d %4d %4d %8.2f  %s",
         markers, node.id, node.parent_id, node.depth, status,
         progress.objective, upper_bound, improved ? " *" : "  ", lower_bound,
         format_gap_as_percentage(relative_gap(upper_bound, lower_bound)),
-        ip_heuristic_cost_text, ip_heuristic_time_text,
+        IP_heuristic_cost_text, IP_heuristic_time_text,
         insertion_heuristic_cost_text, insertion_heuristic_time_text,
         n_open,
         progress.n_CG_iterations, progress.n_ngroute_expansion_rounds,
@@ -1158,7 +1158,7 @@ function branch_and_price(
     max_SR3_rounds_root::Int = 10,
     max_SR3_rounds_node::Int = 2,
     SR3_tailing_off_tol::Float64 = 1e-4,
-    ip_heuristic_every::Int = 1,
+    IP_heuristic_every::Int = 1,
     use_insertion_heuristic::Bool = false,
     insertion_heuristic_time_limit::Float64 = 10.0,
     branching_levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS,
@@ -1277,7 +1277,7 @@ function branch_and_price(
         max_SR3_rounds_root = max_SR3_rounds_root,
         max_SR3_rounds_node = max_SR3_rounds_node,
         SR3_tailing_off_tol = SR3_tailing_off_tol,
-        ip_heuristic_every = ip_heuristic_every,
+        IP_heuristic_every = IP_heuristic_every,
         use_insertion_heuristic = use_insertion_heuristic,
         insertion_heuristic_time_limit = insertion_heuristic_time_limit,
         branching_levels = branching_levels,
@@ -1317,7 +1317,7 @@ function branch_and_price(
     )]
     n_nodes = 0
     n_created = 1
-    last_ip_heuristic_node = 0  # value of `n_nodes` when the IP heuristic last ran
+    last_IP_heuristic_node = 0  # value of `n_nodes` when the IP heuristic last ran
     status = :optimal
     node_log = NamedTuple[]
     # The status line is rewritten in place, so it is shown only on a terminal,
@@ -1449,8 +1449,8 @@ function branch_and_price(
         children = BPNode[]
         branched_on = ""
         improved = false
-        ip_heuristic_cost = NaN  # cost of the IP heuristic's solution, if it found one
-        ip_heuristic_time = NaN  # time the IP heuristic took, if it ran at this node
+        IP_heuristic_cost = NaN  # cost of the IP heuristic's solution, if it found one
+        IP_heuristic_time = NaN  # time the IP heuristic took, if it ran at this node
         if result.status == :errored
             push!(open_nodes, node)
             status = :errored
@@ -1521,9 +1521,9 @@ function branch_and_price(
             else
                 if (
                     node.depth == 0
-                    || n_nodes - last_ip_heuristic_node ≥ bp_options.ip_heuristic_every
+                    || n_nodes - last_IP_heuristic_node ≥ bp_options.IP_heuristic_every
                 )
-                    last_ip_heuristic_node = n_nodes
+                    last_IP_heuristic_node = n_nodes
                     heuristic_start = time()
                     cyclic = [
                         id
@@ -1542,18 +1542,18 @@ function branch_and_price(
                         cutoff = objective_cutoff_for_improvement(upper_bound),
                         show_gurobi_log = bp_options.show_integer_master_log,
                     )
-                    ip_heuristic_time = time() - heuristic_start
-                    ip_heuristic_solution = (
+                    IP_heuristic_time = time() - heuristic_start
+                    IP_heuristic_solution = (
                         isnothing(z_values)
                         ? nothing
                         : get_integral_solution_from_column_values(
                             z_values, rmp, data, settings,
                         )
                     )
-                    if !isnothing(ip_heuristic_solution)
-                        (ip_heuristic_cost, ip_heuristic_paths) = ip_heuristic_solution
+                    if !isnothing(IP_heuristic_solution)
+                        (IP_heuristic_cost, IP_heuristic_paths) = IP_heuristic_solution
                         improved = update_incumbent_from_solution!(
-                            ip_heuristic_cost, ip_heuristic_paths,
+                            IP_heuristic_cost, IP_heuristic_paths,
                         )
                     end
                 end
@@ -1599,10 +1599,10 @@ function branch_and_price(
                 improved
                 || insertion_improved
             ),
-            ran_ip_heuristic = !isnan(ip_heuristic_time),
+            ran_IP_heuristic = !isnan(IP_heuristic_time),
             ran_insertion_heuristic = !isnan(insertion_time),
-            ip_heuristic_cost = ip_heuristic_cost,
-            ip_heuristic_time = ip_heuristic_time,
+            IP_heuristic_cost = IP_heuristic_cost,
+            IP_heuristic_time = IP_heuristic_time,
             insertion_heuristic_cost = insertion_cost,
             insertion_heuristic_time = insertion_time,
         ))
@@ -1622,11 +1622,11 @@ function branch_and_price(
                     || insertion_improved
                 ),
                 markers = (
-                    (isnan(ip_heuristic_time) ? "" : "H")
+                    (isnan(IP_heuristic_time) ? "" : "H")
                     * (isnan(insertion_time) ? "" : "I")
                 ),
-                ip_heuristic_cost = ip_heuristic_cost,
-                ip_heuristic_time = ip_heuristic_time,
+                IP_heuristic_cost = IP_heuristic_cost,
+                IP_heuristic_time = IP_heuristic_time,
                 insertion_heuristic_cost = insertion_cost,
                 insertion_heuristic_time = insertion_time,
             ))
