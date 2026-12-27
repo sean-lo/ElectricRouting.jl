@@ -507,9 +507,10 @@ Options of `branch_and_price`:
   root and at the other nodes (each round adds at most `max_SR3_cuts`);
 - `SR3_tailing_off_tol`: stop adding cuts at a node when a round raises its
   LP value by less than this fraction;
-- `IP_heuristic_every`: solve the master as an IP, over its elementary
-  columns, at the root, then at the first fractional node solved at least
-  this many nodes after the last time;
+- `use_IP_heuristic`: solve the master as an IP, over its elementary
+  columns, at the root if it is fractional, then at the first fractional
+  node solved at least `IP_heuristic_every` nodes after the last time. Its
+  solution may become the incumbent;
 - `use_insertion_heuristic`: before column generation at a node that no
   known solution fits (see `check_solution_fits_node`), run the insertion
   heuristic (`run_insertion_heuristic`) on the node graph and the node's
@@ -540,6 +541,7 @@ Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
     max_SR3_rounds_node::Int = 2
     SR3_tailing_off_tol::Float64 = 1e-4
+    use_IP_heuristic::Bool = false
     IP_heuristic_every::Int = 1
     use_insertion_heuristic::Bool = false
     insertion_heuristic_time_limit::Float64 = 10.0
@@ -734,7 +736,11 @@ function print_branch_and_price_run_details(
         ? "none"
         : join(string.(root_decisions), ", ")
     ))
-    line("IP heuristic", "at the root and every $(bp_options.IP_heuristic_every) nodes")
+    line("IP heuristic", (
+        bp_options.use_IP_heuristic
+        ? "at the root and every $(bp_options.IP_heuristic_every) nodes"
+        : "no"
+    ))
     line("insertion heuristic", (
         bp_options.use_insertion_heuristic
         ? (
@@ -1158,6 +1164,7 @@ function branch_and_price(
     max_SR3_rounds_root::Int = 10,
     max_SR3_rounds_node::Int = 2,
     SR3_tailing_off_tol::Float64 = 1e-4,
+    use_IP_heuristic::Bool = false,
     IP_heuristic_every::Int = 1,
     use_insertion_heuristic::Bool = false,
     insertion_heuristic_time_limit::Float64 = 10.0,
@@ -1277,6 +1284,7 @@ function branch_and_price(
         max_SR3_rounds_root = max_SR3_rounds_root,
         max_SR3_rounds_node = max_SR3_rounds_node,
         SR3_tailing_off_tol = SR3_tailing_off_tol,
+        use_IP_heuristic = use_IP_heuristic,
         IP_heuristic_every = IP_heuristic_every,
         use_insertion_heuristic = use_insertion_heuristic,
         insertion_heuristic_time_limit = insertion_heuristic_time_limit,
@@ -1520,8 +1528,11 @@ function branch_and_price(
                 branched_on = "integral"
             else
                 if (
-                    node.depth == 0
-                    || n_nodes - last_IP_heuristic_node ≥ bp_options.IP_heuristic_every
+                    bp_options.use_IP_heuristic
+                    && (
+                        node.depth == 0
+                        || n_nodes - last_IP_heuristic_node ≥ bp_options.IP_heuristic_every
+                    )
                 )
                     last_IP_heuristic_node = n_nodes
                     heuristic_start = time()
