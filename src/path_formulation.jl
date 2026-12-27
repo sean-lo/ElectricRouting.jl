@@ -1280,6 +1280,7 @@ function solve_master_integer_program!(
     printlist::Vector{String},
     ;
     verbose::Bool = true,
+    show_gurobi_log::Bool = false,
 )
     (; model, z, pool) = rmp
     for id in get_active_column_ids(pool)
@@ -1287,7 +1288,11 @@ function solve_master_integer_program!(
     end
 
     CGIP_solution_start_time = time()
-    @suppress optimize!(model)
+    if show_gurobi_log
+        optimize!(model)
+    else
+        @suppress optimize!(model)
+    end
     CGIP_solution_end_time = time()
     # A solve stopped early (e.g. at a time limit) still returns the best
     # solution found, if any

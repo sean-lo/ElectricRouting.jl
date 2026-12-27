@@ -531,6 +531,10 @@ Options of `branch_and_price`:
   insertion heuristic did; its IP heur and Ins heur columns give the cost of
   each heuristic's solution (`-` if it found none) and its IP (s) and Ins (s)
   columns the time it took.
+- `show_integer_master_log`: print Gurobi's log of each solve of the master
+  as an IP (by the IP heuristic, and at a node whose LP solution has
+  integral routes used, station visits and arc flows but fractional column
+  values).
 """
 Base.@kwdef struct BPOptions
     max_SR3_rounds_root::Int = 10
@@ -542,6 +546,7 @@ Base.@kwdef struct BPOptions
     branching_levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS
     time_limit::Float64 = Inf
     verbose::Int = 1
+    show_integer_master_log::Bool = false
 end
 
 """
@@ -982,12 +987,13 @@ function get_paths_by_recombining_subpaths_at_charging_stations(
 end
 
 """
-    solve_integer_master_excluding_columns!(rmp, ids; time_limit = Inf, cutoff = Inf)
+    solve_integer_master_excluding_columns!(rmp, ids; time_limit = Inf, cutoff = Inf, show_gurobi_log = false)
 
 Solve the master as an IP with the columns `ids` excluded (upper bound 0),
 within `time_limit` seconds, then restore their bounds. Solutions of cost
 `cutoff` or more are discarded (Gurobi's `Cutoff`), which lets Gurobi prune
-more and stop early. Return the column values of the best solution found,
+more and stop early. With `show_gurobi_log`, Gurobi's log of the solve is
+printed. Return the column values of the best solution found,
 which may be suboptimal if the time limit is reached, or `nothing` if none
 was found.
 """
@@ -997,6 +1003,7 @@ function solve_integer_master_excluding_columns!(
     ;
     time_limit::Float64 = Inf,
     cutoff::Float64 = Inf,
+    show_gurobi_log::Bool = false,
 )
     changed = [id for id in ids if !has_upper_bound(rmp.z[id])]
     for id in changed
@@ -1009,7 +1016,12 @@ function solve_integer_master_excluding_columns!(
     if isfinite(cutoff)
         @suppress set_attribute(rmp.model, "Cutoff", cutoff)
     end
-    ip = solve_master_integer_program!(rmp, String[]; verbose = false)
+    ip = solve_master_integer_program!(
+        rmp, String[],
+        ;
+        verbose = false,
+        show_gurobi_log = show_gurobi_log,
+    )
     @suppress set_time_limit_sec(rmp.model, nothing)
     @suppress set_attribute(rmp.model, "Cutoff", default_cutoff)
     for id in changed
@@ -1019,7 +1031,7 @@ function solve_integer_master_excluding_columns!(
 end
 
 """
-    solve_integer_master_over_lp_routes_and_recombined_routes!(rmp, lp_z, lp_paths, data, settings; time_limit = Inf)
+    solve_integer_master_over_lp_routes_and_recombined_routes!(rmp, lp_z, lp_paths, data, settings; time_limit = Inf, show_gurobi_log = false)
 
 Solve the master as an IP over the routes of an LP solution, with column
 values `lp_z` and support `lp_paths`, and the feasible routes that join its
@@ -1029,7 +1041,8 @@ added to the master unless it is a column already, which the IP may use even
 if its LP value is 0. Every other column with LP value 0 is excluded. When
 the arc flows of the LP solution are integral, a solution of the IP with the
 LP's arcs has the LP value. Return the column values of the best solution
-found within `time_limit` seconds, or `nothing` if none was found.
+found within `time_limit` seconds, or `nothing` if none was found. With
+`show_gurobi_log`, Gurobi's log of the IP solve is printed.
 """
 function solve_integer_master_over_lp_routes_and_recombined_routes!(
     rmp::RestrictedMaster,
@@ -1039,6 +1052,7 @@ function solve_integer_master_over_lp_routes_and_recombined_routes!(
     settings::ProblemSettings,
     ;
     time_limit::Float64 = Inf,
+    show_gurobi_log::Bool = false,
 )
     recombined_paths = Dict{StatePair, Vector{Tuple{Float64, Path}}}()
     recombined_column_ids = Set{Int}()
@@ -1080,6 +1094,7 @@ function solve_integer_master_over_lp_routes_and_recombined_routes!(
         rmp, unused,
         ;
         time_limit = time_limit,
+        show_gurobi_log = show_gurobi_log,
     )
 end
 
@@ -1149,6 +1164,7 @@ function branch_and_price(
     branching_levels::Vector{Symbol} = DESAULNIERS_BRANCHING_LEVELS,
     time_limit::Float64 = Inf,
     verbose::Integer = 1,
+    show_integer_master_log::Bool = false,
     instance_name::String = "",
 )
     remaining_time() = bp_options.time_limit - (time() - start_time)
@@ -1267,6 +1283,7 @@ function branch_and_price(
         branching_levels = branching_levels,
         time_limit = time_limit,
         verbose = verbose,
+        show_integer_master_log = show_integer_master_log,
     )
     check_branching_levels(bp_options.branching_levels)
     root_ng_neighborhoods = (
@@ -1461,11 +1478,18 @@ function branch_and_price(
                 # that join its subpaths otherwise at stations has its value.
                 z_values = result.z
                 if !all(abs(v - round(v)) ≤ 1e-6 for v in z_values)
+                    if (
+                        live
+                        && bp_options.show_integer_master_log
+                    )
+                        clear_status_line()
+                    end
                     z_values = solve_integer_master_over_lp_routes_and_recombined_routes!(
                         rmp, result.z, result.paths,
                         data, settings,
                         ;
                         time_limit = remaining_time(),
+                        show_gurobi_log = bp_options.show_integer_master_log,
                     )
                 end
                 if (
@@ -1506,10 +1530,17 @@ function branch_and_price(
                         for id in get_active_column_ids(pool)
                             if any(>(1), pool.columns[id].path.served)
                     ]
+                    if (
+                        live
+                        && bp_options.show_integer_master_log
+                    )
+                        clear_status_line()
+                    end
                     z_values = solve_integer_master_excluding_columns!(
                         rmp, cyclic;
                         time_limit = remaining_time(),
                         cutoff = objective_cutoff_for_improvement(upper_bound),
+                        show_gurobi_log = bp_options.show_integer_master_log,
                     )
                     ip_heuristic_time = time() - heuristic_start
                     ip_heuristic_solution = (
